@@ -159,7 +159,7 @@ function showAdminSection(section) {
     const target = button.getAttribute('aria-controls');
     const selected = target === section;
     $(target).hidden = !selected;
-    if (selected) button.setAttribute('aria-current', 'page');
+    if (selected) { button.setAttribute('aria-current', 'page'); updateHeading(); }
     else button.removeAttribute('aria-current');
   }
 }
@@ -167,7 +167,15 @@ for (const button of adminNavigation) {
   button.onclick = () => showAdminSection(button.getAttribute('aria-controls'));
 }
 
+function updateHeading() {
+  const admin = document.body.classList.contains('admin-mode');
+  const current = adminNavigation.find(button => button.getAttribute('aria-current') === 'page');
+  $('contextLabel').textContent = admin ? 'Administration' : 'Staff workspace';
+  $('heading').textContent = admin ? current?.textContent.trim() || 'Overview' : 'Your acknowledgments';
+}
+$('quickCreate').onclick = () => $('publish').click();
 function render() {
+  updateHeading();
   const available = availableOrganizations();
   $('organization').replaceChildren(...(available.length ? available.map((organization) => new Option(organization.name, organization.id)) : [new Option('No active organizations', '')]));
   $('organization').value = data.id;
@@ -190,13 +198,17 @@ function render() {
   const activeAssignments = data.assignments.filter((row) => activeIds.has(row.doc));
   const counts = tally(activeAssignments, Date.now());
   const labelsForMetrics = ['Assigned', 'Pending', 'Overdue', 'Complete', 'Declined'];
-  const totals = labelsForMetrics.map((label) => {
+  const metricIcons = ['<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20v-1a7 5 0 0 1 14 0v1 M17 5q6 3 0 6 M19 15q3 1 2 5"/></svg>', '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2"/></svg>', '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 7v6m0 4v-.2"/></svg>', '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M7 12l3 3 7-7"/></svg>', '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9l6 6m0-6-6 6"/></svg>'];
+  const totals = labelsForMetrics.map((label, index) => {
     const item = node('div', '', 'metric');
     const total = label === 'Assigned' ? activeAssignments.length : counts[label];
-    item.append(node('strong', String(total)), node('span', label));
+    const symbol = node('i');
+    symbol.innerHTML = metricIcons[index];
+    item.append(symbol, node('strong', String(total)), node('span', label));
     return item;
   });
   $('metrics').replaceChildren(...totals);
+  $('quickCreate').disabled = $('publish').disabled;
   renderOverviewItems();
   renderDocuments();
   const cards = data.assignments.filter((item) => item.staff === currentStaff).map((item) => {
@@ -707,7 +719,7 @@ function renderOverviewItems() {
   $('overviewItems').hidden = !documents.length;
   $('overviewEmpty').hidden = Boolean(documents.length);
   $('overviewEmpty').textContent = data.docs.length ? 'No items match your search and status filter.' : 'No acknowledgment items for this organization.';
-  $('overviewCount').textContent = data.docs.length ? documents.length + ' of ' + data.docs.length + ' items' : '';
+  $('overviewCount').textContent = data.docs.length ? documents.length + ' of ' + data.docs.length + (data.docs.length === 1 ? ' item' : ' items') : '';
   const groups = new Map(documents.map((document) => [document.id, []]));
   for (const assignment of data.assignments) groups.get(assignment.doc)?.push(assignment);
   const now = Date.now();
@@ -732,6 +744,16 @@ function renderOverviewItems() {
     title.append(link, node('small', 'Version ' + document.version + ' · ' + contentType(document) + (document.archived ? ' · Archived' : '')));
     row.append(title, ...[group.length, counts.Acknowledged, counts.Agreed, counts.Declined, counts.Unanswered, counts.Overdue]
       .map((value) => node('td', String(value))));
+    ['Assigned', 'Acknowledged', 'Agreed', 'Declined', 'No agreement response', 'Overdue'].forEach((label, i) => {
+      row.cells[i + 1].dataset.label = label;
+    });
+    if (group.length) {
+      const bar = node('progress');
+      bar.max = group.length;
+      bar.value = counts.Acknowledged;
+      bar.setAttribute('aria-label', document.title + ' acknowledgment progress');
+      row.cells[2].append(bar);
+    }
     return row;
   }));
 }
