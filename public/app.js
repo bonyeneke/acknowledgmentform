@@ -1,0 +1,1380 @@
+import {isValidEmail, readStaffFile} from './staff-import.js';
+import {isDirectoryId, readEntraMembers, reconcileEntraMembers} from './entra-reconciliation.js';
+import {createMigrationBackup} from './migration-backup.js';
+
+const $ = (id) => document.getElementById(id);
+const day = 86_400_000;
+const sample = [
+  ['Protect firm and client information', 'Keep client records in approved systems and share them only with colleagues who need access for their work.', 'Check recipients and permissions before sharing a file. If you send information to the wrong recipient, report the incident promptly.'],
+  ['Secure your account and devices', 'Use multifactor authentication and lock your screen when you step away. Keep work devices current and use approved tools for remote access.', 'Report unexpected sign-in prompts and suspicious messages through your IT support channel.'],
+  ['Report security incidents', 'Notify IT promptly if a device is lost, an account may be compromised, or client information is disclosed in error. Include when it happened and what information may be affected.', 'This is the end of the sample policy. Confirm below when you have finished reading.']
+];
+async function api(path, {method = 'GET', body, contentType = 'application/json'} = {}) {
+  const result = await fetch('/api' + path, {
+    method, body, credentials: 'same-origin',
+    headers: method === 'GET' ? {} : {'Content-Type': contentType, 'X-Acknowledgment-Request': '1'}
+  });
+  if (!result.ok) {
+    const detail = await result.json().catch(() => ({}));
+    throw Object.assign(new Error(detail.error || 'The request could not be completed.'), {status: result.status});
+  }
+  return result;
+}
+
+let session;
+try {
+  session = await (await api('/session')).json();
+} catch (error) {
+  $('notice').textContent = error.message + ' ';
+  if (error.status === 401) {
+    const link = document.createElement('a');
+    link.href = '/auth/login';
+    link.textContent = 'Sign in with Microsoft';
+    $('notice').append(link);
+  }
+  throw error;
+}
+const organizations = session.organizations;
+const availableOrganizations = () => organizations.filter((organization) => !organization.removed);
+const emptyOrganization = {id: '', name: '', staff: [], docs: [], assignments: [], log: []};
+let data = availableOrganizations()[0] || emptyOrganization;
+const membership = (id = data.id) => session.owner ? {role: 'owner'} : session.memberships[id] || {};
+let currentStaff = membership().staffId || '';
+let saveQueue = Promise.resolve();
+let saveFailed = false;
+let openDocument = '';
+let staffPage = 0;
+let reportStaffPage = 0;
+let accessPage = 0;
+let rosterPage = 0;
+let editingOrganization;
+let staffToEdit;
+let entraMembers;
+let entraPreviewGeneration = 0;
+let selectedRecipientIds = new Set();
+const pageSize = 25;
+let active = null;
+let readerGeneration = 0;
+let reached = false;
+let ready = false;
+let readerFileUrl;
+let versionSource;
+let editingAgreement = false;
+let responding = false;
+
+const date = (value) => new Intl.DateTimeFormat('en-GB', {dateStyle: 'medium'}).format(value);
+const timestamp = (value) => new Intl.DateTimeFormat('en-GB', {dateStyle: 'medium', timeStyle: 'short'}).format(value);
+const staff = (id) => data.staff.find((item) => item.id === id);
+const doc = (id) => data.docs.find((item) => item.id === id);
+// Earlier versions recorded one action in done. Its item type identifies that action.
+const acknowledgmentTime = (item) => item.acknowledgedAt || (doc(item.doc).confirmation !== 'agree' ? item.done : undefined);
+const agreementTime = (item) => item.declinedAt ? undefined : item.agreedAt || (doc(item.doc).confirmation === 'agree' ? item.done : undefined);
+const decisionTime = (item) => item.declinedAt || agreementTime(item);
+const response = (item) => item.declinedAt ? 'Declined' : agreementTime(item) ? 'Agreed' : 'No response';
+const resolved = (item) => Boolean(acknowledgmentTime(item) && agreementTime(item));
+const status = (item, now = Date.now()) => item.declinedAt ? 'Declined' :
+  resolved(item) ? 'Complete' : item.due < now ? 'Overdue' : 'Pending';
+const tally = (assignments, now) => {
+  const totals = {Acknowledged: 0, Agreed: 0, Declined: 0, Complete: 0, Pending: 0, Overdue: 0, Unanswered: 0};
+  for (const item of assignments) {
+    totals[status(item, now)] += 1;
+    if (acknowledgmentTime(item)) totals.Acknowledged += 1;
+    if (agreementTime(item)) totals.Agreed += 1;
+    if (!decisionTime(item)) totals.Unanswered += 1;
+  }
+  return totals;
+};
+const activeDocuments = (organization = data) => organization.docs.filter((item) => !item.archived);
+const family = (document) => document.series || document.id;
+const contentType = (document) => document.kind === 'statement' ? 'Text statement' : document.kind === 'attachment' ? 'File attachment' : document.id === 'policy' ? 'Sample policy' : 'PDF';
+const confirmationType = 'Acknowledgment and agreement';
+const accessRoles = {staff: 'Staff', reports: 'Reports Viewer', admin: 'Organization Admin'};
+const staffRole = (person) => Object.hasOwn(accessRoles, person.accessRole) ? person.accessRole : 'staff';
+const defaultNotificationSettings = {recipientIds: [], interval: 1, unit: 'days'};
+const notificationSettings = (organization) => organization.notificationSettings || defaultNotificationSettings;
+const eligibleRecipient = (person) => Boolean(person.email && isValidEmail(person.email));
+const declineRecipients = (organization) => {
+  const selected = new Set(notificationSettings(organization).recipientIds);
+  return organization.staff.filter((person) => selected.has(person.id) && eligibleRecipient(person));
+};
+for (const organization of organizations) {
+  const settings = organization.notificationSettings;
+  if (!settings || !Array.isArray(settings.recipients)) continue;
+  const previous = new Set(settings.recipients.map((email) => email.toLowerCase()));
+  settings.recipientIds = organization.staff.filter((person) => eligibleRecipient(person) && previous.has(person.email.toLowerCase())).map((person) => person.id);
+  delete settings.recipients;
+}
+const reminderInterval = (settings) => settings.interval * (settings.unit === 'hours' ? day / 24 : day);
+const cadence = (settings) => 'every ' + settings.interval + ' ' + (settings.interval === 1 ? settings.unit.slice(0, -1) : settings.unit);
+
+function node(tag, value, className) {
+  const element = document.createElement(tag);
+  if (value) element.textContent = value;
+  if (className) element.className = className;
+  return element;
+}
+
+function save(message) {
+  const changes = structuredClone(organizations.filter((item) => ['owner', 'admin'].includes(membership(item.id).role)));
+  $('notice').textContent = 'Saving…';
+  render();
+  saveQueue = saveQueue.then(async () => {
+    if (saveFailed) return;
+    try {
+      const result = await (await api('/admin/organizations', {method: 'PUT', body: JSON.stringify({revision: session.revision, organizations: changes})})).json();
+      session.revision = result.revision;
+      $('notice').textContent = message;
+    } catch (error) {
+      saveFailed = true;
+      $('notice').textContent = 'Changes were not saved. ' + error.message + ' Reload before making more changes.';
+    }
+  });
+}
+
+function view() {
+  const role = membership().role;
+  const isAdmin = role !== 'staff';
+  document.body.classList.toggle('admin-mode', isAdmin);
+  $(isAdmin ? 'adminToolbar' : 'staffToolbar').append($('organizationBar'));
+  $('adminToolbar').hidden = !isAdmin;
+  $('admin').hidden = !isAdmin;
+  $('staff').hidden = isAdmin;
+  $('heading').textContent = role === 'reports' ? 'Reports' : isAdmin ? 'Administration' : 'Your acknowledgments';
+  const current = adminNavigation.find((button) => button.getAttribute('aria-current') === 'page')?.getAttribute('aria-controls');
+  if (isAdmin && (!current || !canOpenSection(current))) showAdminSection(role === 'reports' ? 'adminReports' : 'adminOverview');
+  render();
+}
+
+const adminNavigation = Array.from(document.querySelectorAll('.admin-nav button[aria-controls]'));
+function canOpenSection(section) {
+  const role = membership().role;
+  if (role === 'owner') return true;
+  if (role === 'reports') return section === 'adminReports';
+  return role === 'admin' && section !== 'adminOrganizations';
+}
+
+function showAdminSection(section) {
+  if (!canOpenSection(section)) return;
+  for (const button of adminNavigation) {
+    const target = button.getAttribute('aria-controls');
+    const selected = target === section;
+    $(target).hidden = !selected;
+    if (selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+}
+for (const button of adminNavigation) {
+  button.onclick = () => showAdminSection(button.getAttribute('aria-controls'));
+}
+
+function render() {
+  const available = availableOrganizations();
+  $('organization').replaceChildren(...(available.length ? available.map((organization) => new Option(organization.name, organization.id)) : [new Option('No active organizations', '')]));
+  $('organization').value = data.id;
+  $('organization').disabled = available.length < 2;
+  $('migrationBackupSection').hidden = !session.owner;
+  $('migrationImportForm').hidden = organizations.length > 0;
+  for (const button of adminNavigation) button.hidden = !canOpenSection(button.getAttribute('aria-controls'));
+  $('settingsContext').textContent = data.id ? data.name : 'Add or restore an organization to configure its settings.';
+  $('settingsGrid').hidden = !data.id;
+  for (const id of ['importStaff', 'remind', 'publish']) $(id).disabled = !data.id;
+  renderOrganizations();
+  renderRoster();
+  renderRecipientPicker();
+  renderAccessRights();
+  renderReportPicker();
+  $('report').disabled = !data.docs.length;
+  renderReportSummary();
+
+  const activeIds = new Set(activeDocuments().map((item) => item.id));
+  const activeAssignments = data.assignments.filter((row) => activeIds.has(row.doc));
+  const counts = tally(activeAssignments, Date.now());
+  const labelsForMetrics = ['Assigned', 'Pending', 'Overdue', 'Complete', 'Declined'];
+  const totals = labelsForMetrics.map((label) => {
+    const item = node('div', '', 'metric');
+    const total = label === 'Assigned' ? activeAssignments.length : counts[label];
+    item.append(node('strong', String(total)), node('span', label));
+    return item;
+  });
+  $('metrics').replaceChildren(...totals);
+  renderOverviewItems();
+  renderDocuments();
+  const cards = data.assignments.filter((item) => item.staff === currentStaff).map((item) => {
+    const document = doc(item.doc);
+    const card = node('div', '', 'card');
+    const details = node('div');
+    details.append(node('strong', document.title), node('small', 'Version ' + document.version + ' · ' + (document.archived ? 'Archived · ' : '') + status(item) + ' · Due ' + date(item.due)));
+    const button = node('button', (acknowledgmentTime(item) && decisionTime(item)) || document.archived ? 'View item' : 'Review item', 'primary');
+    button.onclick = () => openReader(item);
+    card.append(details, button);
+    return card;
+  });
+  $('cards').replaceChildren(...(cards.length ? cards : [node('p', 'No documents assigned.', 'empty')]));
+  const settings = notificationSettings(data);
+  const recipients = declineRecipients(data);
+  $('notificationSettingsSummary').textContent = data.id ? 'Reminders ' + cadence(settings) + ' · ' +
+    (recipients.length ? recipients.length + ' configured decline recipient(s)' : 'Declines logged for Admin') : '';
+  $('log').replaceChildren(...(data.log.length ? data.log.map((entry) => {
+    const item = node('li', entry.message);
+    item.append(node('small', timestamp(entry.at)));
+    return item;
+  }) : [node('li', 'No notifications recorded yet.')]));
+}
+
+function renderOrganizations() {
+  $('organizationList').replaceChildren(...(session.owner ? organizations : []).map((organization) => {
+    const card = node('div', '', 'card');
+    const details = node('div');
+    const settings = notificationSettings(organization);
+    const recipients = declineRecipients(organization);
+    details.append(node('strong', organization.name), node('small', organization.staff.length + ' staff' + (organization.removed ? ' · Removed' : '')),
+      node('small', 'Reminders ' + cadence(settings) + ' · ' + (recipients.length ? recipients.length + ' decline recipient(s)' : 'Admin notification log')));
+    const actions = node('div', '', 'actions');
+    const edit = node('button', 'Edit name');
+    edit.setAttribute('aria-label', 'Edit name of ' + organization.name);
+    edit.onclick = () => openOrganizationForm(organization);
+    const toggle = node('button', organization.removed ? 'Restore' : 'Remove');
+    toggle.setAttribute('aria-label', toggle.textContent + ' ' + organization.name);
+    toggle.onclick = () => {
+      if (organization.removed) {
+        delete organization.removed;
+        switchOrganization(organization, 'Restored ' + organization.name + '.');
+      } else {
+        organization.removed = Date.now();
+        const message = 'Removed ' + organization.name + ' from the switcher.';
+        if (data === organization) switchOrganization(availableOrganizations()[0] || emptyOrganization, message);
+        else save(message);
+      }
+    };
+    const viewStaff = node('button', 'View staff');
+    viewStaff.setAttribute('aria-label', 'View roster for ' + organization.name);
+    viewStaff.onclick = () => {
+      switchOrganization(organization, 'Viewing staff for ' + organization.name + '.');
+      showAdminSection('staffRoster');
+      $('rosterTitle').focus();
+    };
+    const settingsButton = node('button', 'Settings');
+    settingsButton.setAttribute('aria-label', 'Settings for ' + organization.name);
+    settingsButton.onclick = () => {
+      if (data !== organization) switchOrganization(organization, 'Switched to ' + organization.name + '.');
+      showAdminSection('adminSettings');
+      $('settingsHeading').focus();
+    };
+    details.append(node('small', organization.entraSettings ? 'Entra IDs saved · live connection pending' : 'Entra IDs unset'));
+    if (!organization.removed) actions.append(viewStaff, settingsButton);
+    actions.append(edit, toggle);
+    card.append(details, actions);
+    return card;
+  }));
+}
+
+function hasSavedEntraSettings() {
+  const settings = data.entraSettings;
+  return Boolean(settings && settings.tenantId === $('entraTenant').value.trim().toLowerCase() &&
+    settings.groupId === $('entraGroup').value.trim().toLowerCase());
+}
+
+function invalidateEntraPreview() {
+  entraPreviewGeneration += 1;
+  entraMembers = undefined;
+  $('entraResults').hidden = true;
+  $('entraPreviewStatus').textContent = '';
+  $('entraAddNew').checked = false;
+  $('entraPreview').disabled = !hasSavedEntraSettings();
+}
+
+function loadOrganizationSettings() {
+  $('entraTenant').value = data.entraSettings?.tenantId || '';
+  $('entraGroup').value = data.entraSettings?.groupId || '';
+  $('entraFile').value = '';
+  $('entraSettingsStatus').textContent = data.entraSettings ? 'Tenant and group IDs are saved.' : 'Save both IDs before previewing staff.';
+  invalidateEntraPreview();
+  const settings = notificationSettings(data);
+  selectedRecipientIds = new Set(settings.recipientIds);
+  $('recipientSearch').value = '';
+  $('reminderInterval').value = settings.interval;
+  $('reminderUnit').value = settings.unit;
+  $('notificationSettingsError').textContent = '';
+}
+
+function renderRecipientCount() {
+  const count = data.staff.filter((person) => eligibleRecipient(person) && selectedRecipientIds.has(person.id)).length;
+  $('recipientCount').textContent = count + (count === 1 ? ' staff member selected' : ' staff members selected');
+}
+
+function renderRecipientPicker(focusId) {
+  const search = $('recipientSearch').value.trim().toLowerCase();
+  const matches = data.staff.filter((person) => person.name.toLowerCase().includes(search) || person.email?.toLowerCase().includes(search))
+    .sort((first, second) => Number(selectedRecipientIds.has(second.id)) - Number(selectedRecipientIds.has(first.id)));
+  let focusTarget;
+  const choices = matches.map((person) => {
+    const choice = node('label', '', 'recipient-choice');
+    const checkbox = node('input');
+    checkbox.type = 'checkbox';
+    checkbox.disabled = !eligibleRecipient(person);
+    checkbox.checked = !checkbox.disabled && selectedRecipientIds.has(person.id);
+    if (person.id === focusId) focusTarget = checkbox;
+    checkbox.onchange = () => {
+      if (checkbox.checked) selectedRecipientIds.add(person.id);
+      else selectedRecipientIds.delete(person.id);
+      renderRecipientPicker(person.id);
+    };
+    const details = node('span', person.name);
+    details.append(node('small', person.email || 'Work email required'));
+    choice.append(checkbox, details);
+    return choice;
+  });
+  $('declineRecipients').replaceChildren(...(choices.length ? choices : [node('p', 'No matching staff.')]));
+  renderRecipientCount();
+  focusTarget?.focus();
+}
+$('recipientSearch').oninput = () => renderRecipientPicker();
+
+$('entraSettingsForm').onsubmit = (event) => {
+  event.preventDefault();
+  const tenantId = $('entraTenant').value.trim().toLowerCase();
+  const groupId = $('entraGroup').value.trim().toLowerCase();
+  if (!isDirectoryId(tenantId) || !isDirectoryId(groupId)) {
+    $('entraSettingsStatus').textContent = 'Enter the tenant and staff group as directory object IDs (GUIDs).';
+    return;
+  }
+  if (!data.id) return;
+  data.entraSettings = {tenantId, groupId};
+  invalidateEntraPreview();
+  $('entraSettingsStatus').textContent = 'Tenant and group IDs saved. Live connection pending.';
+  save('Saved Microsoft Entra settings for ' + data.name + '.');
+};
+$('entraTenant').oninput = $('entraGroup').oninput = () => {
+  invalidateEntraPreview();
+  $('entraPreview').disabled = true;
+  $('entraSettingsStatus').textContent = 'Save the edited IDs before previewing staff.';
+};
+$('entraFile').onchange = invalidateEntraPreview;
+function renderEntraPreview() {
+  const matches = reconcileEntraMembers(data, entraMembers);
+  const labels = {link: 'Link to existing staff', update: 'Update linked staff', add: 'New staff', review: 'Needs review'};
+  const totals = {link: 0, update: 0, add: 0, review: 0};
+  $('entraRows').replaceChildren(...matches.map(({member, action, issue}) => {
+    totals[action] += 1;
+    const row = node('tr');
+    const account = node('td', member.name);
+    account.append(node('small', member.email));
+    const result = node('td', labels[action]);
+    if (issue) result.append(node('small', issue));
+    row.append(account, result);
+    return row;
+  }));
+  $('entraPreviewStatus').textContent = totals.link + ' to link · ' + totals.update + ' linked profiles to update · ' +
+    totals.add + ' potentially new · ' + totals.review + ' need review';
+  $('entraApply').disabled = !totals.link && !totals.update && (!totals.add || !$('entraAddNew').checked);
+  $('entraResults').hidden = false;
+}
+
+$('entraPreviewForm').onsubmit = async (event) => {
+  event.preventDefault();
+  if (!hasSavedEntraSettings() || $('entraPreview').disabled) return;
+  invalidateEntraPreview();
+  const generation = entraPreviewGeneration;
+  const file = $('entraFile').files[0];
+  $('entraPreview').disabled = true;
+  $('entraPreviewStatus').textContent = 'Reading directory accounts…';
+  try {
+    const members = await readEntraMembers(file);
+    if (generation !== entraPreviewGeneration) return;
+    entraMembers = members;
+    renderEntraPreview();
+  } catch (error) {
+    if (generation === entraPreviewGeneration) $('entraPreviewStatus').textContent = error.message;
+  } finally {
+    if (generation === entraPreviewGeneration) $('entraPreview').disabled = false;
+  }
+};
+$('entraAddNew').onchange = renderEntraPreview;
+$('entraApply').onclick = () => {
+  if (!hasSavedEntraSettings() || !entraMembers || $('entraApply').disabled) return;
+  const organization = data;
+  const {tenantId} = organization.entraSettings;
+  const additions = $('entraAddNew').checked;
+  const matches = reconcileEntraMembers(organization, entraMembers);
+  let linked = 0;
+  let added = 0;
+  for (const {member, person, action} of matches) {
+    if (action === 'review' || (action === 'add' && !additions)) continue;
+    const entra = {tenantId, objectId: member.objectId};
+    if (person) {
+      Object.assign(person, {name: member.name, email: member.email, entra});
+      linked += 1;
+    } else {
+      const newStaff = {id: crypto.randomUUID(), name: member.name, email: member.email, entra};
+      organization.staff.push(newStaff);
+      activeDocuments(organization).forEach((document) => assign(newStaff, document, organization));
+      if (organization === data) currentStaff ||= newStaff.id;
+      added += 1;
+    }
+  }
+  invalidateEntraPreview();
+  $('entraFile').value = '';
+  const message = 'Applied group CSV to ' + organization.name + '. Updated or linked ' + linked + ' existing staff and added ' + added + ' new staff.';
+  $('entraPreviewStatus').textContent = message;
+  save(message);
+};
+
+function renderRoster() {
+  $('rosterTitle').textContent = data.id ? 'Staff roster · ' + data.name + ' (' + data.staff.length + ')' : 'Staff roster';
+  const search = $('rosterSearch').value.trim().toLowerCase();
+  const matches = data.staff.filter((person) => person.name.toLowerCase().includes(search) || person.email?.includes(search));
+  rosterPage = Math.max(0, Math.min(rosterPage, Math.ceil(matches.length / pageSize) - 1));
+  const offset = rosterPage * pageSize;
+  $('rosterRows').replaceChildren(...matches.slice(offset, offset + pageSize).map((person) => {
+    const row = node('tr');
+    const actions = node('td');
+    const edit = node('button', 'Edit');
+    edit.setAttribute('aria-label', 'Edit staff member ' + person.name);
+    edit.onclick = () => openStaffEditor(person);
+    actions.append(edit);
+    const name = node('td', person.name);
+    if (person.entra) name.append(node('small', 'Entra object ID on file'));
+    row.append(name, node('td', person.email || 'Email missing'), actions);
+    return row;
+  }));
+  $('rosterPageInfo').textContent = matches.length ? (offset + 1) + '–' + Math.min(offset + pageSize, matches.length) + ' of ' + matches.length + ' staff' : 'No matching staff.';
+  $('rosterPrevious').disabled = rosterPage === 0;
+  $('rosterNext').disabled = offset + pageSize >= matches.length;
+}
+
+function renderAccessRights() {
+  const search = $('accessSearch').value.trim().toLowerCase();
+  const matches = data.staff.filter((person) => person.name.toLowerCase().includes(search) || person.email?.toLowerCase().includes(search));
+  accessPage = Math.max(0, Math.min(accessPage, Math.ceil(matches.length / pageSize) - 1));
+  const offset = accessPage * pageSize;
+  $('accessRows').replaceChildren(...matches.slice(offset, offset + pageSize).map((person) => {
+    const row = node('tr');
+    const identity = node('td', person.name);
+    identity.append(node('small', person.email || 'Email missing'));
+    const roleCell = node('td');
+    const role = node('select');
+    role.setAttribute('aria-label', 'Role for ' + person.name);
+    role.id = 'access-role-' + person.id;
+    role.replaceChildren(...Object.entries(accessRoles).map(([value, title]) => new Option(title, value)));
+    role.value = staffRole(person);
+    role.onchange = () => {
+      if (!Object.hasOwn(accessRoles, role.value)) return;
+      person.accessRole = role.value;
+      save('Saved ' + accessRoles[role.value] + ' for ' + person.name + ' in ' + data.name + '.');
+      $(role.id)?.focus();
+    };
+    roleCell.append(role);
+    const action = node('td');
+    if (person.entra) {
+      const control = node('button', person.entraVerified ? 'Disable sign-in' : 'Enable sign-in');
+      control.setAttribute('aria-label', control.textContent + ' for ' + person.name);
+      control.title = person.entra.tenantId + ' / ' + person.entra.objectId;
+      control.onclick = async () => {
+        const organizationId = data.id;
+        const enabled = !person.entraVerified;
+        if (enabled && !confirm('Enable access for the verified Entra account for ' + person.name + '?\nTenant: ' + person.entra.tenantId + '\nObject: ' + person.entra.objectId)) return;
+        await saveQueue;
+        if (saveFailed) return;
+        control.disabled = true;
+        try {
+          const result = await (await api('/organizations/' + organizationId + '/staff-access/' + person.id, {
+            method: 'PUT', body: JSON.stringify({enabled, revision: session.revision})
+          })).json();
+          person.entraVerified = result.verified;
+          session.revision = result.revision;
+          $('notice').textContent = 'Microsoft sign-in ' + (enabled ? 'enabled' : 'disabled') + ' for ' + person.name + '.';
+          renderAccessRights();
+        } catch (error) {
+          $('notice').textContent = error.message;
+          control.disabled = false;
+        }
+      };
+      action.append(control);
+    } else {
+      action.append(node('small', 'Link Entra account first'));
+    }
+    row.append(identity, roleCell, action);
+    return row;
+  }));
+  $('accessPageInfo').textContent = matches.length ? (offset + 1) + '–' + Math.min(offset + pageSize, matches.length) + ' of ' + matches.length + ' staff' : 'No matching staff.';
+  $('accessPrevious').disabled = accessPage === 0;
+  $('accessNext').disabled = offset + pageSize >= matches.length;
+}
+
+$('accessSearch').oninput = () => { accessPage = 0; renderAccessRights(); };
+$('accessPrevious').onclick = () => { accessPage -= 1; renderAccessRights(); };
+$('accessNext').onclick = () => { accessPage += 1; renderAccessRights(); };
+
+$('notificationSettingsForm').onsubmit = (event) => {
+  event.preventDefault();
+  if (!data.id) return;
+  const recipientIds = data.staff.filter((person) => eligibleRecipient(person) && selectedRecipientIds.has(person.id)).map((person) => person.id);
+  const interval = Number($('reminderInterval').value);
+  const unit = $('reminderUnit').value;
+  if (!Number.isSafeInteger(interval) || interval < 1 || !Number.isSafeInteger(reminderInterval({interval, unit}))) {
+    $('notificationSettingsError').textContent = 'Enter a valid whole number of hours or days.';
+    $('reminderInterval').focus();
+    return;
+  }
+  data.notificationSettings = {recipientIds, interval, unit};
+  const message = 'Saved notification settings for ' + data.name + '.';
+  $('notificationSettingsError').textContent = message;
+  save(message);
+};
+
+function openStaffEditor(person) {
+  staffToEdit = {organization: data, person};
+  $('editStaffOrganization').textContent = data.name;
+  $('editStaffName').value = person.name;
+  $('editStaffEmail').value = person.email || '';
+  $('editStaffError').textContent = '';
+  $('editStaffDialog').showModal();
+}
+
+$('editStaffForm').onsubmit = (event) => {
+  event.preventDefault();
+  const {organization, person} = staffToEdit;
+  const name = $('editStaffName').value.trim();
+  const email = $('editStaffEmail').value.trim().toLowerCase();
+  if (!name || !isValidEmail(email)) {
+    $('editStaffError').textContent = 'Enter a name and a valid work email.';
+    return;
+  }
+  if (organization.staff.some((item) => item !== person && item.email?.toLowerCase() === email)) {
+    $('editStaffError').textContent = 'Another staff member in this organization already uses that email.';
+    $('editStaffEmail').focus();
+    return;
+  }
+  person.name = name;
+  person.email = email;
+  $('editStaffDialog').close();
+  save('Saved staff details for ' + name + '.');
+};
+
+function renderDocuments() {
+  const selected = doc(openDocument);
+  $('documentList').hidden = Boolean(selected);
+  $('lifecycleControls').hidden = Boolean(selected);
+  $('documentDetail').hidden = !selected;
+  if (selected) {
+    $('detailTitle').textContent = selected.title;
+    $('detailVersion').textContent = 'Version ' + selected.version + ' · ' + contentType(selected) + ' · ' + (selected.archived ? 'Archived' : 'Active');
+    const versions = data.docs.filter((item) => family(item) === family(selected));
+    $('versionHistory').replaceChildren(...versions.map((item) => new Option('Version ' + item.version + (item.archived ? ' · Archived' : ' · Active'), item.id)));
+    $('versionHistory').value = selected.id;
+    const hasOtherActiveVersion = versions.some((item) => item !== selected && !item.archived);
+    $('archiveItem').textContent = selected.archived ? 'Restore version' : 'Archive version';
+    $('archiveItem').hidden = selected.archived && hasOtherActiveVersion;
+    renderStaffRows();
+    return;
+  }
+  const now = Date.now();
+  const lifecycle = $('lifecycle').value;
+  const cards = data.docs.filter((item) => lifecycle === 'all' || Boolean(item.archived) === (lifecycle === 'archived')).map((document) => {
+    const assignments = data.assignments.filter((item) => item.doc === document.id);
+    const totals = tally(assignments, now);
+    const card = node('div', '', 'card');
+    const details = node('div');
+    const title = node('a', document.title, 'card-title');
+    title.href = '#documentDetail';
+    title.dataset.document = document.id;
+    const summary = totals.Acknowledged + ' of ' + assignments.length + ' acknowledged · ' +
+      totals.Agreed + ' agreed · ' + totals.Declined + ' declined · ' + totals.Unanswered + ' awaiting agreement response';
+    details.append(title, node('small', 'Version ' + document.version + ' · ' + contentType(document) + (document.archived ? ' · Archived' : '')), node('small', summary));
+    const button = node('button', 'View staff');
+    button.setAttribute('aria-label', 'View staff for ' + document.title + ' version ' + document.version);
+    const showStaff = () => showDocumentDetail(document.id);
+    title.onclick = (event) => { event.preventDefault(); showStaff(); };
+    button.onclick = showStaff;
+    card.append(details, button);
+    return card;
+  });
+  $('documentList').replaceChildren(...(cards.length ? cards : [node('p', lifecycle === 'archived' ? 'No archived items.' : 'No acknowledgment items in this view.', 'empty')]));
+}
+
+function showDocumentDetail(id) {
+  openDocument = id;
+  resetStaffFilters();
+  renderDocuments();
+  $('detailTitle').focus();
+}
+
+function resetStaffFilters() {
+  staffPage = 0;
+  $('staffSearch').value = '';
+  $('statusFilter').value = '';
+}
+
+function renderStaffRows() {
+  const search = $('staffSearch').value.trim().toLowerCase();
+  const filter = $('statusFilter').value;
+  const now = Date.now();
+  const matches = filterStaffAssignments(openDocument, search, filter, now);
+  staffPage = Math.max(0, Math.min(staffPage, Math.ceil(matches.length / pageSize) - 1));
+  const offset = staffPage * pageSize;
+  $('rows').replaceChildren(...matches.slice(offset, offset + pageSize).map((item) => staffResponseRow(item, now)));
+  $('pageInfo').textContent = matches.length ? (offset + 1) + '–' + Math.min(offset + pageSize, matches.length) + ' of ' + matches.length + ' staff' : 'No matching staff.';
+  $('previousPage').disabled = staffPage === 0;
+  $('nextPage').disabled = offset + pageSize >= matches.length;
+}
+
+function filterStaffAssignments(itemId, search, filter, now) {
+  const matchesFilter = (item) => {
+    if (filter === 'unanswered') return !decisionTime(item);
+    if (filter === 'Acknowledged') return Boolean(acknowledgmentTime(item));
+    if (filter === 'Agreed') return Boolean(agreementTime(item));
+    return !filter || status(item, now) === filter;
+  };
+  return data.assignments.filter((item) => {
+    if (item.doc !== itemId || !matchesFilter(item)) return false;
+    const person = staff(item.staff);
+    return person.name.toLowerCase().includes(search) || person.email?.includes(search);
+  });
+}
+
+function staffResponseRow(item, now) {
+  const row = node('tr');
+  const badge = node('td');
+  const state = status(item, now);
+  badge.append(node('span', state, 'badge ' + state.toLowerCase()));
+  const person = staff(item.staff);
+  const name = node('td', person.name);
+  if (person.email) name.append(node('small', person.email));
+  const acknowledged = acknowledgmentTime(item);
+  const decision = decisionTime(item);
+  row.append(name, node('td', date(item.due)), badge, node('td', acknowledged ? timestamp(acknowledged) : '—'),
+    node('td', response(item) + (decision ? ' · ' + timestamp(decision) : '')),
+    node('td', item.declineReason || '—', 'decline-reason'));
+  return row;
+}
+
+function assign(person, document, organization = data) {
+  organization.assignments.push({staff: person.id, doc: document.id, due: Date.now() + 7 * day});
+  organization.log.unshift({at: Date.now(), message: 'Assignment email simulated for ' + person.name + ' · ' + document.title});
+}
+
+function csvCell(value) {
+  let cell = String(value);
+  // Keep user-entered document text from being interpreted as a spreadsheet formula.
+  if (typeof value === 'string' && /^[\s\uFEFF]*[=+@\-\t\r\n]/.test(cell)) cell = "'" + cell;
+  return '"' + cell.replaceAll('"', '""') + '"';
+}
+
+function acknowledgmentReport(now, documents) {
+  const rows = [[
+    'Row type', 'Document', 'Version', 'Assigned staff', 'Acknowledged staff',
+    'Pending staff', 'Overdue staff', 'Staff member', 'Status', 'Due at (UTC)', 'Acknowledged at (UTC)', 'Organization', 'Email', 'Item status', 'Content type', 'Confirmation type',
+    'Agreed staff', 'Declined staff', 'No response staff', 'Response', 'Responded at (UTC)', 'Decline reason', 'Previous agreement responses'
+  ]];
+  for (const document of documents) {
+    const assignments = data.assignments.filter((item) => item.doc === document.id);
+    const totals = tally(assignments, now);
+    const details = assignments.map((item) => {
+      const state = status(item, now);
+      return [
+        'Staff detail', document.title, document.version, '', '', '', '', staff(item.staff).name, state,
+        new Date(item.due).toISOString(), acknowledgmentTime(item) ? new Date(acknowledgmentTime(item)).toISOString() : '', data.name, staff(item.staff).email || '',
+        document.archived ? 'Archived' : 'Active', contentType(document), confirmationType,
+        '', '', '', response(item), decisionTime(item) ? new Date(decisionTime(item)).toISOString() : '', item.declineReason || '',
+        (item.agreementHistory || []).map((entry) => entry.response + ' · ' + new Date(entry.at).toISOString() + (entry.reason ? ' · ' + entry.reason : '')).join('\n')
+      ];
+    });
+    rows.push([
+      'Document summary', document.title, document.version, assignments.length,
+      totals.Acknowledged, totals.Pending, totals.Overdue, '', '', '', '', data.name, '', document.archived ? 'Archived' : 'Active', contentType(document), confirmationType,
+      totals.Agreed, totals.Declined, totals.Unanswered, '', '', '', ''
+    ], ...details);
+  }
+  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
+function downloadFile(file, filename) {
+  const url = URL.createObjectURL(file);
+  const link = node('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderOverviewItems() {
+  const search = $('overviewSearch').value.trim().toLowerCase();
+  const filter = $('overviewStatus').value;
+  const documents = data.docs.filter((document) => document.title.toLowerCase().includes(search) &&
+    (!filter || Boolean(document.archived) === (filter === 'archived')));
+  $('overviewItems').hidden = !documents.length;
+  $('overviewEmpty').hidden = Boolean(documents.length);
+  $('overviewEmpty').textContent = data.docs.length ? 'No items match your search and status filter.' : 'No acknowledgment items for this organization.';
+  $('overviewCount').textContent = data.docs.length ? documents.length + ' of ' + data.docs.length + ' items' : '';
+  const groups = new Map(documents.map((document) => [document.id, []]));
+  for (const assignment of data.assignments) groups.get(assignment.doc)?.push(assignment);
+  const now = Date.now();
+  $('overviewRows').replaceChildren(...documents.map((document) => {
+    const group = groups.get(document.id);
+    const counts = tally(group, now);
+    const row = node('tr');
+    const title = node('th');
+    title.scope = 'row';
+    const link = node('a', document.title, 'card-title');
+    link.href = '#reportSummary';
+    link.onclick = (event) => {
+      event.preventDefault();
+      $('reportTitleSearch').value = '';
+      renderReportPicker();
+      $('reportDocument').value = document.id;
+      resetReportStaffFilters();
+      renderReportSummary();
+      showAdminSection('adminReports');
+      $('reportDocument').focus();
+    };
+    title.append(link, node('small', 'Version ' + document.version + ' · ' + contentType(document) + (document.archived ? ' · Archived' : '')));
+    row.append(title, ...[group.length, counts.Acknowledged, counts.Agreed, counts.Declined, counts.Unanswered, counts.Overdue]
+      .map((value) => node('td', String(value))));
+    return row;
+  }));
+}
+
+$('overviewSearch').oninput = $('overviewStatus').onchange = renderOverviewItems;
+
+function matchingReportTitles() {
+  const query = $('reportTitleSearch').value.trim().toLowerCase();
+  return data.docs.filter((document) => document.title.toLowerCase().includes(query));
+}
+
+function renderReportPicker() {
+  const picker = $('reportDocument');
+  const selected = doc(picker.value)?.id || '';
+  const matches = matchingReportTitles();
+  const matchingIds = new Set(matches.map((document) => document.id));
+  const labels = new Map();
+  const options = [];
+  for (const document of data.docs) {
+    const label = document.title + ' · Version ' + document.version + (document.archived ? ' · Archived' : '');
+    const occurrence = (labels.get(label) || 0) + 1;
+    labels.set(label, occurrence);
+    const match = matchingIds.has(document.id);
+    if (!match && document.id !== selected) continue;
+    const optionLabel = label + (occurrence === 1 ? '' : ' (' + occurrence + ')');
+    options.push(new Option(optionLabel + (match ? '' : ' · Selected'), document.id));
+  }
+  picker.replaceChildren(new Option('All items', ''), ...options);
+  picker.value = selected;
+  $('reportTitleMatches').textContent = $('reportTitleSearch').value.trim() ?
+    (matches.length ? matches.length + (matches.length === 1 ? ' matching title' : ' matching titles') : 'No titles match your search.') : '';
+}
+
+$('reportTitleSearch').oninput = renderReportPicker;
+$('reportTitleSearch').onkeydown = (event) => {
+  if (event.key !== 'Enter' || !event.currentTarget.value.trim()) return;
+  const [first, second] = matchingReportTitles();
+  if (!first) return;
+  const picker = $('reportDocument');
+  if (!second) {
+    picker.value = first.id;
+    picker.onchange();
+  }
+  picker.focus();
+};
+
+function renderReportSummary() {
+  const selected = doc($('reportDocument').value);
+  $('reportSummary').hidden = !selected;
+  $('reportSelectionHint').hidden = Boolean(selected);
+  renderReportStaff();
+  if (!selected) {
+    $('reportSelectionHint').textContent = data.docs.length ? 'Select a document or request to see its summary and staff report.' :
+      data.id ? 'No acknowledgment items for ' + data.name + '.' : 'Select an organization to view its reports.';
+    return;
+  }
+
+  $('reportScope').textContent = data.name + ' · ' + selected.title + ' · Version ' + selected.version + (selected.archived ? ' · Archived' : '');
+  const assignments = data.assignments.filter((item) => item.doc === selected.id);
+  const now = Date.now();
+  const totals = tally(assignments, now);
+  const metrics = [
+    ['Assigned', assignments.length],
+    ['Complete', totals.Complete],
+    ['Pending', totals.Pending],
+    ['Overdue', totals.Overdue],
+    ['Declined', totals.Declined]
+  ];
+  $('reportMetrics').replaceChildren(...metrics.map(([label, value]) => {
+    const metric = node('div', '', 'metric');
+    metric.append(node('strong', String(value)), node('span', label));
+    if (label === 'Complete' && assignments.length) {
+      const progress = node('progress');
+      progress.max = assignments.length;
+      progress.value = value;
+      progress.setAttribute('aria-label', 'Completed assignments');
+      metric.append(progress);
+    }
+    return metric;
+  }));
+  $('reportResponseTotals').textContent = totals.Acknowledged + ' acknowledged · ' + totals.Agreed + ' agreed · ' +
+    totals.Unanswered + ' with no agreement response';
+}
+
+function resetReportStaffFilters() {
+  reportStaffPage = 0;
+  $('reportStaffSearch').value = '';
+  $('reportStatusFilter').value = '';
+}
+
+function renderReportStaff() {
+  const document = doc($('reportDocument').value);
+  $('reportDetail').hidden = !document;
+  if (!document) return;
+  $('reportDetailTitle').textContent = 'Staff report for ' + document.title;
+  $('reportDetailVersion').textContent = 'Version ' + document.version + ' · ' + contentType(document) + (document.archived ? ' · Archived' : '');
+  const now = Date.now();
+  const search = $('reportStaffSearch').value.trim().toLowerCase();
+  const matches = filterStaffAssignments(document.id, search, $('reportStatusFilter').value, now);
+  reportStaffPage = Math.max(0, Math.min(reportStaffPage, Math.ceil(matches.length / pageSize) - 1));
+  const offset = reportStaffPage * pageSize;
+  $('reportStaffRows').replaceChildren(...matches.slice(offset, offset + pageSize).map((item) => staffResponseRow(item, now)));
+  $('reportStaffPageInfo').textContent = matches.length ? (offset + 1) + '–' + Math.min(offset + pageSize, matches.length) + ' of ' + matches.length + ' staff' : 'No matching staff.';
+  $('reportStaffPrevious').disabled = reportStaffPage === 0;
+  $('reportStaffNext').disabled = offset + pageSize >= matches.length;
+}
+
+$('reportDocument').onchange = () => {
+  resetReportStaffFilters();
+  renderReportPicker();
+  renderReportSummary();
+};
+$('reportStaffSearch').oninput = $('reportStatusFilter').onchange = () => {
+  reportStaffPage = 0;
+  renderReportStaff();
+};
+$('reportStaffPrevious').onclick = () => { reportStaffPage -= 1; renderReportStaff(); };
+$('reportStaffNext').onclick = () => { reportStaffPage += 1; renderReportStaff(); };
+function downloadReport(selectedDocument) {
+  const now = Date.now();
+  const documents = selectedDocument ? [selectedDocument] : data.docs;
+  const file = new Blob(['\uFEFF', acknowledgmentReport(now, documents)], {type: 'text/csv;charset=utf-8'});
+  const documentName = selectedDocument
+    ? (selectedDocument.title + '-v' + selectedDocument.version).toLowerCase().replace(/[^\p{L}\p{N}.-]+/gu, '-').slice(0, 100)
+    : 'all-documents';
+  downloadFile(file, 'acknowledgment-report-' + documentName + '-' + new Date(now).toISOString().slice(0, 10) + '.csv');
+}
+$('report').onclick = () => downloadReport(doc($('reportDocument').value));
+$('detailReport').onclick = () => {
+  const document = doc(openDocument);
+  if (document) downloadReport(document);
+};
+$('migrationBackup').onclick = async () => {
+  if (!session.owner) return;
+  const button = $('migrationBackup');
+  const status = $('migrationBackupStatus');
+  button.disabled = true;
+  status.textContent = 'Preparing the backup…';
+  try {
+    const backup = await createMigrationBackup({organizations, selected: data.id, builtInDocuments: {policy: sample}},
+      (id, organizationId) => readOrWritePdf(id, null, organizationId));
+    downloadFile(backup.blob, 'staff-acknowledgments-migration-' + new Date().toISOString().slice(0, 10) + '.json');
+    status.textContent = backup.missingFiles.length
+      ? 'Backup downloaded. ' + backup.missingFiles.length + ' attachment(s) unavailable in this browser are listed in the backup.'
+      : 'Backup downloaded with ' + backup.attachmentCount + ' attachment(s).';
+  } catch {
+    status.textContent = 'The migration backup could not be created in this browser.';
+  } finally {
+    button.disabled = false;
+  }
+};
+$('migrationImportForm').onsubmit = async (event) => {
+  event.preventDefault();
+  if (!session.owner) return;
+  const button = event.currentTarget.querySelector('button[type=submit]');
+  button.disabled = true;
+  $('migrationImportStatus').textContent = 'Checking and importing the backup…';
+  try {
+    const file = $('migrationFile').files[0];
+    const result = await (await api('/admin/migration', {method: 'POST', body: file})).json();
+    $('migrationImportStatus').textContent = 'Imported ' + result.organizations + ' organization(s) and ' + result.staff + ' staff. Reloading…';
+    location.reload();
+  } catch (error) {
+    $('migrationImportStatus').textContent = error.message;
+    button.disabled = false;
+  }
+};
+
+function switchOrganization(organization, message) {
+  data = organization;
+  currentStaff = membership().staffId || '';
+  openDocument = '';
+  resetStaffFilters();
+  rosterPage = 0;
+  accessPage = 0;
+  $('rosterSearch').value = '';
+  $('accessSearch').value = '';
+  $('reportDocument').value = '';
+  $('reportTitleSearch').value = '';
+  $('overviewSearch').value = '';
+  $('overviewStatus').value = '';
+  resetReportStaffFilters();
+  $('lifecycle').value = 'active';
+  loadOrganizationSettings();
+  $('notice').textContent = message;
+  view();
+}
+
+$('organization').onchange = (event) => {
+  const organization = availableOrganizations().find((item) => item.id === event.target.value);
+  if (organization) switchOrganization(organization, 'Switched to ' + organization.name + '.');
+};
+function openOrganizationForm(organization) {
+  editingOrganization = organization;
+  $('organizationName').value = organization?.name || '';
+  $('organizationFormTitle').textContent = organization ? 'Edit organization name' : 'Add organization';
+  $('organizationSubmit').textContent = organization ? 'Save name' : 'Create organization';
+  $('organizationError').textContent = '';
+  $('organizationDialog').showModal();
+}
+$('addOrganization').onclick = () => openOrganizationForm();
+$('organizationForm').onsubmit = (event) => {
+  event.preventDefault();
+  const name = $('organizationName').value.trim();
+  if (!name || organizations.some((item) => item !== editingOrganization && item.name.toLowerCase() === name.toLowerCase())) {
+    $('organizationError').textContent = name ? 'That organization name is already in use.' : 'Enter an organization name.';
+    return;
+  }
+  if (editingOrganization) {
+    editingOrganization.name = name;
+    $('organizationDialog').close();
+    save('Saved organization name: ' + name + '.');
+    return;
+  }
+  const organization = {id: crypto.randomUUID(), name, initialStaffCount: 0, staff: [], docs: [], assignments: [], log: []};
+  organizations.push(organization);
+  event.currentTarget.reset();
+  $('organizationDialog').close();
+  switchOrganization(organization, 'Created ' + name + '.');
+};
+$('backToDocuments').onclick = () => {
+  const previousDocument = openDocument;
+  openDocument = '';
+  renderDocuments();
+  const title = Array.from($('documentList').querySelectorAll('.card-title')).find((link) => link.dataset.document === previousDocument);
+  (title || $('lifecycle')).focus();
+};
+$('lifecycle').onchange = renderDocuments;
+$('versionHistory').onchange = (event) => {
+  openDocument = event.target.value;
+  resetStaffFilters();
+  renderDocuments();
+};
+$('archiveItem').onclick = () => {
+  const document = doc(openDocument);
+  if (!document) return;
+  if (!document.archived) {
+    document.archived = Date.now();
+    save('Archived ' + document.title + ' · Version ' + document.version + '.');
+    return;
+  }
+  if (activeDocuments().some((item) => family(item) === family(document))) return;
+  delete document.archived;
+  const assigned = new Set(data.assignments.filter((item) => item.doc === document.id).map((item) => item.staff));
+  data.staff.filter((person) => !assigned.has(person.id)).forEach((person) => assign(person, document));
+  save('Restored ' + document.title + ' · Version ' + document.version + '.');
+};
+$('staffSearch').oninput = $('statusFilter').onchange = () => {
+  staffPage = 0;
+  renderStaffRows();
+};
+$('previousPage').onclick = () => { staffPage -= 1; renderStaffRows(); };
+$('nextPage').onclick = () => { staffPage += 1; renderStaffRows(); };
+$('rosterSearch').oninput = () => { rosterPage = 0; renderRoster(); };
+$('rosterPrevious').onclick = () => { rosterPage -= 1; renderRoster(); };
+$('rosterNext').onclick = () => { rosterPage += 1; renderRoster(); };
+
+$('importStaff').onclick = () => {
+  $('importOrganization').textContent = 'Importing into ' + data.name + '.';
+  $('importStatus').textContent = '';
+  $('importDialog').showModal();
+};
+$('importForm').onsubmit = async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const organization = data;
+  const button = form.querySelector('[type=submit]');
+  const close = form.querySelector('[data-close]');
+  const file = new FormData(form).get('staffFile');
+  button.disabled = close.disabled = true;
+  $('importStatus').textContent = 'Reading the staff file…';
+  try {
+    const entries = await readStaffFile(file);
+    const knownEmails = new Set(organization.staff.map((person) => person.email).filter(Boolean));
+    const additions = [];
+    for (const entry of entries) {
+      if (knownEmails.has(entry.email)) continue;
+      knownEmails.add(entry.email);
+      additions.push({...entry, id: crypto.randomUUID()});
+    }
+    organization.staff.push(...additions);
+    for (const person of additions) {
+      activeDocuments(organization).forEach((document) => assign(person, document, organization));
+    }
+    currentStaff ||= organization.staff[0]?.id || '';
+    form.reset();
+    $('importDialog').close();
+    save('Imported ' + additions.length + ' staff into ' + organization.name + '. Skipped ' + (entries.length - additions.length) + ' duplicate email(s).');
+  } catch (error) {
+    $('importStatus').textContent = error.message || 'The staff file could not be imported.';
+  } finally {
+    button.disabled = close.disabled = false;
+  }
+};
+$('importDialog').addEventListener('cancel', (event) => {
+  if ($('importForm').querySelector('[type=submit]').disabled) event.preventDefault();
+});
+
+$('remind').onclick = () => {
+  const now = Date.now();
+  const settings = notificationSettings(data);
+  const activeIds = new Set(activeDocuments().map((item) => item.id));
+  const eligible = data.assignments.filter((item) => activeIds.has(item.doc) && !resolved(item) &&
+    (item.declinedAt || item.due <= now + 3 * day) && (!item.reminded || now - item.reminded >= reminderInterval(settings)));
+  eligible.forEach((item) => {
+    item.reminded = now;
+    const message = item.declinedAt ? 'Agreement follow-up reminder simulated for ' : 'Reminder email simulated for ';
+    const person = staff(item.staff);
+    data.log.unshift({at: now, message: message + person.name + (person.email ? ' (' + person.email + ')' : '') + ' · ' + doc(item.doc).title});
+  });
+  save(eligible.length ? eligible.length + ' simulated reminder(s) added to the log.' : 'No reminders due. The configured reminder interval is ' + cadence(settings) + '.');
+};
+
+async function readOrWritePdf(id, file, organizationId = data.id) {
+  const path = '/organizations/' + organizationId + '/files/' + id;
+  if (file) {
+    await api(path, {method: 'PUT', body: file, contentType: 'application/octet-stream'});
+    return;
+  }
+  return (await api(path)).blob();
+}
+
+const pdfModule = './vendor/pdf.mjs';
+async function loadPdf(file) {
+  const pdfjs = await import(pdfModule);
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.mjs', location.href).href;
+  return pdfjs.getDocument({data: await file.arrayBuffer(), disableFontFace: false, isEvalSupported: false}).promise;
+}
+
+function updatePublishFields() {
+  const fields = $('uploadForm').elements;
+  const text = fields.kind.value === 'statement';
+  $('statementField').hidden = !text;
+  $('fileField').hidden = text;
+  $('attachmentHelp').hidden = text;
+  $('scrollField').hidden = !text && !fields.attachment.files[0]?.name.toLowerCase().endsWith('.pdf');
+  fields.statement.required = text;
+  fields.attachment.required = !text;
+}
+
+function openPublisher(previous) {
+  versionSource = previous;
+  const form = $('uploadForm');
+  form.reset();
+  $('uploadStatus').textContent = '';
+  $('publishTitle').textContent = previous ? 'Publish new version' : 'New acknowledgment';
+  $('publishScope').textContent = previous
+    ? 'Publishing assigns the new version to current staff and archives the active version. Earlier acknowledgment records stay available in version history.'
+    : 'Assign this item to current and future staff in ' + data.name + '.';
+  if (previous) {
+    form.elements.title.value = previous.title;
+    form.elements.version.value = '';
+    form.elements.kind.value = previous.kind === 'statement' ? 'statement' : 'file';
+    form.elements.statement.value = previous.statement || '';
+    form.elements.scroll.checked = previous.scroll;
+  }
+  updatePublishFields();
+  $('upload').showModal();
+}
+
+$('publish').onclick = () => openPublisher();
+$('newVersion').onclick = () => openPublisher(doc(openDocument));
+$('uploadForm').elements.kind.onchange = updatePublishFields;
+$('uploadForm').elements.attachment.onchange = updatePublishFields;
+$('upload').addEventListener('cancel', (event) => {
+  if ($('uploadForm').querySelector('[type=submit]').disabled) event.preventDefault();
+});
+
+$('uploadForm').onsubmit = async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('[type=submit]');
+  const close = form.querySelector('[data-close]');
+  const fields = new FormData(form);
+  const organization = data;
+  const previous = versionSource;
+  const file = fields.get('attachment');
+  const title = fields.get('title').trim();
+  const version = fields.get('version').trim();
+  const statement = fields.get('statement').trim();
+  const isStatement = fields.get('kind') === 'statement';
+  if (!title || !version || (isStatement ? !statement : !file.size)) {
+    $('uploadStatus').textContent = 'Enter a title, a version, and the statement or file staff should review.';
+    return;
+  }
+  const id = crypto.randomUUID();
+  const series = previous ? family(previous) : id;
+  if (organization.docs.some((item) => family(item) === series && item.version.toLowerCase() === version.toLowerCase())) {
+    $('uploadStatus').textContent = 'That version already exists for this item.';
+    return;
+  }
+  button.disabled = close.disabled = true;
+  $('uploadStatus').textContent = 'Publishing…';
+  try {
+    const extension = file.name.toLowerCase().split('.').pop();
+    const isPdf = !isStatement && extension === 'pdf';
+    if (!isStatement) {
+      const extensions = ['pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'txt', 'rtf', 'odt', 'ods', 'odp', 'csv'];
+      if (!extensions.includes(extension)) throw new Error('Choose a supported PDF, Office, OpenDocument, RTF, text, or CSV file.');
+      if (file.size > 25 * 1024 * 1024) throw new Error('Choose a file no larger than 25 MB.');
+      if (isPdf) {
+        if (!(await file.slice(0, 1024).text()).includes('%PDF-')) throw new Error('Choose a valid PDF.');
+        const opened = await loadPdf(file);
+        await opened.destroy();
+      }
+      await readOrWritePdf(id, file, organization.id);
+    }
+    const document = {
+      id, series, title, version,
+      kind: isStatement ? 'statement' : isPdf ? 'pdf' : 'attachment',
+      scroll: (isStatement || isPdf) && fields.has('scroll'),
+      ...(isStatement ? {statement} : {filename: file.name})
+    };
+    activeDocuments(organization).filter((item) => family(item) === series).forEach((item) => { item.archived = Date.now(); });
+    organization.docs.push(document);
+    organization.staff.forEach((person) => assign(person, document, organization));
+    form.reset();
+    $('upload').close();
+    if (previous) {
+      openDocument = document.id;
+      resetStaffFilters();
+    } else {
+      $('lifecycle').value = 'active';
+    }
+    save('Published ' + title + ' to ' + organization.staff.length + ' staff members in ' + organization.name + '.');
+    $('uploadStatus').textContent = '';
+  } catch (error) {
+    $('uploadStatus').textContent = error.message || 'Could not open or save the file.';
+  } finally { button.disabled = close.disabled = false; }
+};
+
+async function openReader(item) {
+  const generation = ++readerGeneration;
+  const document = doc(item.doc);
+  active = item;
+  editingAgreement = false;
+  ready = false;
+  reached = false;
+  const pages = $('pages');
+  $('docTitle').textContent = document.title;
+  $('docVersion').textContent = 'Version ' + document.version + (document.archived ? ' · Archived' : '');
+  pages.replaceChildren();
+  $('reader').showModal();
+  $('declineForm').hidden = true;
+  $('declineForm').reset();
+  $('declineError').textContent = '';
+  $('decline').hidden = true;
+  $('editAgreement').hidden = true;
+  $('cancelAgreementEdit').hidden = true;
+  $('accept').hidden = false;
+  $('agree').hidden = false;
+  $('accept').disabled = true;
+  $('agree').disabled = true;
+  $('progress').textContent = 'Loading document…';
+  pages.focus();
+  let pdf;
+  try {
+    if (document.kind === 'statement') {
+      const page = node('article', '', 'page');
+      page.append(node('p', document.statement, 'statement-text'));
+      pages.append(page);
+    } else if (document.kind === 'attachment') {
+      const file = await readOrWritePdf(document.id);
+      if (generation !== readerGeneration || !$('reader').open) return;
+      if (!file) throw new Error('Missing attachment');
+      const page = node('article', '', 'page');
+      page.append(node('p', 'Download the attachment to review it in the appropriate app.'));
+      const link = node('a', 'Download ' + document.filename, 'attachment-download');
+      if (readerFileUrl) URL.revokeObjectURL(readerFileUrl);
+      readerFileUrl = URL.createObjectURL(file);
+      link.href = readerFileUrl;
+      link.download = document.filename;
+      link.onclick = () => { reached = true; checkEnd(); };
+      page.append(link);
+      pages.append(page);
+    } else if (document.id === 'policy') {
+      sample.forEach(([title, ...body]) => {
+        const page = node('article', '', 'page');
+        page.append(node('h3', title), ...body.map((paragraph) => node('p', paragraph)));
+        pages.append(page);
+      });
+    } else {
+      const file = await readOrWritePdf(document.id);
+      if (!file) throw new Error('Missing PDF');
+      pdf = await loadPdf(file);
+      for (let number = 1; number <= pdf.numPages; number += 1) {
+        if (generation !== readerGeneration || !$('reader').open) return;
+        const page = await pdf.getPage(number);
+        const viewport = page.getViewport({scale: 1000 / page.getViewport({scale: 1}).width});
+        const canvas = node('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        canvas.setAttribute('aria-label', 'Page ' + number + ' of ' + pdf.numPages);
+        await page.render({canvas, viewport}).promise;
+        if (generation !== readerGeneration || !$('reader').open) return;
+        pages.append(canvas);
+      }
+    }
+    if (generation === readerGeneration && $('reader').open) {
+      pages.scrollTop = 0;
+      ready = true;
+      checkEnd();
+    }
+  } catch {
+    if (generation === readerGeneration) $('progress').textContent = 'This document could not be loaded.';
+  } finally { if (pdf) await pdf.destroy(); }
+}
+
+function checkEnd() {
+  if (!active || !ready) return;
+  const pages = $('pages');
+  const document = doc(active.doc);
+  const attachment = document.kind === 'attachment';
+  if (!attachment) reached ||= pages.scrollHeight - pages.clientHeight - pages.scrollTop <= 4;
+  const locked = (document.scroll || attachment) && !reached;
+  const acknowledgment = acknowledgmentTime(active);
+  const decision = decisionTime(active);
+  const declining = !$('declineForm').hidden;
+  const canChoose = !document.archived && !responding && (!decision || editingAgreement);
+  $('editAgreement').hidden = !decision || Boolean(document.archived) || editingAgreement;
+  $('cancelAgreementEdit').hidden = !editingAgreement || declining;
+  $('accept').hidden = Boolean(acknowledgment || document.archived);
+  $('agree').hidden = !canChoose || Boolean(agreementTime(active)) || declining;
+  $('decline').hidden = !canChoose || declining;
+  $('decline').textContent = active.declinedAt ? 'Edit decline reason' : 'Decline';
+  $('accept').disabled = Boolean(acknowledgment || document.archived || locked || declining || responding);
+  $('agree').disabled = !canChoose || Boolean(agreementTime(active)) || locked || declining;
+  const messages = [];
+  if (acknowledgment) messages.push('Acknowledged on ' + timestamp(acknowledgment) + '.');
+  if (decision) messages.push(response(active) + ' on ' + timestamp(decision) + '.');
+  if (active.declinedAt && !document.archived) messages.push('Agreement reminders are still active.');
+  if (document.archived) messages.push('This version is archived.');
+  else if ((!acknowledgment || canChoose) && locked) {
+    messages.push(attachment ? 'Download the attachment before acknowledging or agreeing.' : 'Scroll to the end before acknowledging or agreeing.');
+  } else if (!acknowledgment && !decision) {
+    messages.push('Acknowledge that you reviewed this item, then choose whether to agree or decline.');
+  }
+  $('progress').textContent = messages.join(' ');
+}
+
+$('pages').addEventListener('scroll', checkEnd);
+window.addEventListener('resize', checkEnd);
+async function submitResponse(action, reason) {
+  if (!active || !ready || responding || membership().role !== 'staff') return false;
+  const organization = data;
+  const item = active;
+  let failure;
+  responding = true;
+  checkEnd();
+  try {
+    const result = await (await api('/organizations/' + organization.id + '/responses/' + item.doc, {
+      method: 'POST', body: JSON.stringify({action, reason})
+    })).json();
+    session.revision = result.revision;
+    const index = organization.assignments.indexOf(item);
+    if (index >= 0) organization.assignments[index] = result.record;
+    if (active === item) active = result.record;
+    render();
+    return true;
+  } catch (error) {
+    failure = error.message;
+    $('notice').textContent = error.message;
+    return false;
+  } finally {
+    responding = false;
+    checkEnd();
+    if (failure && active === item) $('progress').textContent = failure;
+  }
+}
+
+$('accept').onclick = async () => {
+  if ($('accept').disabled) return;
+  if (await submitResponse('acknowledge')) $('notice').textContent = 'Acknowledgment recorded.';
+};
+
+$('editAgreement').onclick = () => {
+  if (!active || !ready || $('editAgreement').hidden) return;
+  editingAgreement = true;
+  checkEnd();
+  ($('agree').disabled || $('agree').hidden ? $('decline') : $('agree')).focus();
+};
+$('cancelAgreementEdit').onclick = () => {
+  editingAgreement = false;
+  checkEnd();
+  $('editAgreement').focus();
+};
+$('agree').onclick = async () => {
+  if ($('agree').disabled) return;
+  if (await submitResponse('agree')) {
+    editingAgreement = false;
+    $('notice').textContent = 'Agreement recorded.';
+    checkEnd();
+  }
+};
+$('decline').onclick = () => {
+  if (!active || !ready || $('decline').hidden) return;
+  $('declineForm').hidden = false;
+  $('declineReason').value = active.declineReason || '';
+  checkEnd();
+  $('declineReason').focus();
+};
+$('cancelDecline').onclick = () => {
+  $('declineForm').hidden = true;
+  $('declineForm').reset();
+  $('declineError').textContent = '';
+  checkEnd();
+  $('decline').focus();
+};
+$('declineForm').onsubmit = async (event) => {
+  event.preventDefault();
+  if (!active || !ready || (decisionTime(active) && !editingAgreement) || $('declineForm').hidden) return;
+  const document = doc(active.doc);
+  if (document.archived) return;
+  const reason = $('declineReason').value.trim();
+  if (!reason) {
+    $('declineError').textContent = 'Enter a reason for declining.';
+    $('declineReason').focus();
+    return;
+  }
+  if (active.declinedAt && active.declineReason === reason) {
+    $('cancelDecline').click();
+    return;
+  }
+  if (!await submitResponse('decline', reason)) return;
+  editingAgreement = false;
+  $('declineForm').hidden = true;
+  $('declineForm').reset();
+  $('declineError').textContent = '';
+  $('outreachNotice').textContent = 'An outreach notice was added to your organization’s notification log.';
+  $('notice').textContent = 'Decline recorded.';
+  checkEnd();
+  $('editAgreement').focus();
+  $('declineNotice').showModal();
+};
+$('reader').addEventListener('close', () => {
+  if ($('reader').open) return;
+  if (readerFileUrl) URL.revokeObjectURL(readerFileUrl);
+  readerFileUrl = undefined;
+  readerGeneration += 1;
+  active = null;
+});
+document.querySelectorAll('[data-close]').forEach((button) => {
+  button.onclick = () => $(button.dataset.close).close();
+});
+loadOrganizationSettings();
+view();

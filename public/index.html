@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Staff Acknowledgments</title>
+<link rel="stylesheet" href="styles.css">
+<body class="admin-mode">
+<header><div class="brand"><span aria-hidden="true">✓</span> Staff Acknowledgments</div><div id="adminToolbar"><div class="organization-bar actions" id="organizationBar"><label for="organization">Organization</label><select id="organization"></select></div></div><nav aria-label="Session"><form action="/auth/logout" method="post" class="session-form"><button type="submit">Sign out</button></form></nav></header>
+<main>
+  <div class="intro"><h1 id="heading">Administration</h1></div>
+  <div id="staffToolbar"></div>
+  
+  <p id="notice" role="status"></p>
+  <section id="admin" class="admin-layout" hidden>
+    <aside class="admin-sidebar">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">✓</span><span>Staff Acknowledgments</span></div>
+      <nav class="admin-nav" aria-label="Admin sections">
+        <button type="button" aria-controls="adminOverview" aria-current="page"><span class="nav-icon" aria-hidden="true">◫</span>Overview</button>
+        <button type="button" aria-controls="adminItems"><span class="nav-icon" aria-hidden="true">▤</span>Acknowledgment items</button>
+        <button type="button" aria-controls="staffRoster"><span class="nav-icon" aria-hidden="true">♙</span>Staff</button>
+        <button type="button" aria-controls="adminReports"><span class="nav-icon" aria-hidden="true">▥</span>Reports</button>
+        <button type="button" aria-controls="adminOrganizations"><span class="nav-icon" aria-hidden="true">◇</span>Organizations</button>
+        <button type="button" aria-controls="adminNotifications"><span class="nav-icon" aria-hidden="true">◷</span>Notifications</button>
+        <button type="button" aria-controls="adminSettings"><span class="nav-icon" aria-hidden="true">⚙</span>Settings</button>
+      </nav>
+    </aside>
+    <div class="admin-content">
+    <section id="adminOverview" class="panel">
+      <div class="section-head"><h2>Active assignments</h2></div>
+      <div class="metrics" id="metrics"></div>
+      <div class="section-head report-summary-heading"><h2>All acknowledgment items</h2></div>
+      <div class="section-head staff-filters">
+        <label>Search by title <input type="search" id="overviewSearch"></label>
+        <label>Item status <select id="overviewStatus"><option value="">All items</option><option value="active">Active</option><option value="archived">Archived</option></select></label>
+        <span id="overviewCount" role="status"></span>
+      </div>
+      <p class="report-note" id="overviewEmpty" hidden>No acknowledgment items for this organization.</p>
+      <div class="table-wrap" id="overviewItems">
+        <table>
+          <thead><tr><th scope="col">Document or request</th><th scope="col">Assigned</th><th scope="col">Acknowledged</th><th scope="col">Agreed</th><th scope="col">Declined</th><th scope="col">No agreement response</th><th scope="col">Overdue</th></tr></thead>
+          <tbody id="overviewRows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel" id="adminOrganizations" hidden>
+      <div class="section-head"><h2>Manage organizations</h2><button class="primary" id="addOrganization">Add organization</button></div>
+      <p class="management-note">Removing an organization hides it from the switcher and preserves its records. Restore it here at any time.</p>
+      <div id="organizationList"></div>
+    </section>
+    <section class="panel" id="staffRoster" hidden>
+      <div class="section-head"><h2 id="rosterTitle" tabindex="-1">Staff roster</h2><div class="actions"><button class="primary" id="importStaff">Import staff</button></div></div>
+      <div class="section-head staff-filters"><label>Search roster <input id="rosterSearch" type="search"></label></div>
+      <div class="table-wrap"><table><thead><tr><th>Name</th><th>Work email</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="rosterRows"></tbody></table></div>
+      <div class="section-head"><span id="rosterPageInfo" role="status"></span><div class="actions"><button id="rosterPrevious">Previous</button><button id="rosterNext">Next</button></div></div>
+    </section>
+    <section class="panel" id="adminReports" hidden>
+      <div class="section-head"><h2>Acknowledgment reports</h2></div>
+      <div class="section-head report-filters">
+        <div class="actions staff-filters report-controls">
+          <label>Search report titles <input type="search" id="reportTitleSearch" aria-controls="reportDocument"></label>
+          <label>Document or request <select id="reportDocument"><option value="">All items</option></select></label>
+        </div>
+        <button id="report">Download report (CSV)</button>
+        <p id="reportTitleMatches" role="status"></p>
+      </div>
+      <p class="report-note report-summary-heading" id="reportSelectionHint">Select a document or request to see its summary and staff report.</p>
+      <div id="reportSummary" hidden>
+        <div class="section-head report-summary-heading"><div><h3>Assignment summary</h3><p id="reportScope"></p></div></div>
+        <div class="metrics" id="reportMetrics"></div>
+        <p class="report-note" id="reportResponseTotals"></p>
+        <p class="report-note">Complete means the staff member both acknowledged and agreed.</p>
+      </div>
+      <section id="reportDetail" hidden aria-labelledby="reportDetailTitle">
+        <div class="section-head report-summary-heading"><div><h3 id="reportDetailTitle" tabindex="-1">Staff report</h3><p id="reportDetailVersion"></p></div></div>
+        <div class="section-head staff-filters">
+          <label>Search report staff <input type="search" id="reportStaffSearch"></label>
+          <label>Response or status <select id="reportStatusFilter"><option value="">All responses and statuses</option><option>Acknowledged</option><option>Agreed</option><option>Declined</option><option value="unanswered">No agreement response</option><option>Complete</option><option>Pending</option><option>Overdue</option></select></label>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">Staff member</th><th scope="col">Due date</th><th scope="col">Assignment status</th><th scope="col">Acknowledged at</th><th scope="col">Agreement response</th><th scope="col">Decline reason</th></tr></thead>
+          <tbody id="reportStaffRows"></tbody>
+        </table></div>
+        <div class="section-head"><span id="reportStaffPageInfo" role="status"></span><div class="actions"><button id="reportStaffPrevious">Previous</button><button id="reportStaffNext">Next</button></div></div>
+      </section>
+      <div class="section-head backup-section" id="migrationBackupSection">
+        <div><h3>Migration backup</h3><p>Export the stored organizations, response history and available attachments.</p></div>
+        <button id="migrationBackup">Download migration backup</button>
+        <p id="migrationBackupStatus" role="status"></p><form id="migrationImportForm"><label>Import a browser migration backup <input type="file" id="migrationFile" accept=".json,application/json" required></label><button type="submit">Import into empty deployment</button><p id="migrationImportStatus" role="status"></p></form>
+      </div>
+    </section>
+    <section class="panel" id="adminItems" hidden>
+      <div class="section-head"><h2>Acknowledgment items</h2><button id="publish" class="primary">New acknowledgment</button></div>
+      <div class="section-head" id="lifecycleControls"><label>Show <select id="lifecycle"><option value="active">Active items</option><option value="archived">Archived items</option><option value="all">All items</option></select></label></div>
+      <div id="documentList"></div>
+      <section id="documentDetail" hidden aria-labelledby="detailTitle">
+        <div class="section-head"><div><button id="backToDocuments">Back to acknowledgment items</button><h3 id="detailTitle" tabindex="-1"></h3><p id="detailVersion"></p></div><div class="actions"><button id="newVersion">Publish new version</button><button id="archiveItem">Archive version</button><button id="detailReport">Download this report (CSV)</button></div></div>
+        <div class="section-head"><label>Version history <select id="versionHistory"></select></label></div>
+        <div class="section-head staff-filters"><label>Search staff <input type="search" id="staffSearch"></label><label>Status <select id="statusFilter"><option value="">All statuses</option><option>Acknowledged</option><option>Agreed</option><option>Declined</option><option value="unanswered">No agreement response</option><option>Complete</option><option>Pending</option><option>Overdue</option></select></label></div>
+        <div class="table-wrap"><table><thead><tr><th>Staff member</th><th>Due date</th><th>Status</th><th>Acknowledgment</th><th>Agreement response</th><th>Decline reason</th></tr></thead><tbody id="rows"></tbody></table></div>
+        <div class="section-head"><span id="pageInfo" role="status"></span><div class="actions"><button id="previousPage">Previous</button><button id="nextPage">Next</button></div></div>
+      </section>
+    </section>
+    <section id="adminSettings" class="settings-page" hidden aria-labelledby="settingsHeading">
+      <div class="section-head settings-heading"><div><h2 id="settingsHeading" tabindex="-1">Settings</h2><p id="settingsContext"></p></div></div>
+      <div class="settings-grid" id="settingsGrid">
+        <section class="panel" aria-labelledby="entraTitle">
+  <form id="entraSettingsForm">
+    <h3 id="entraTitle">Microsoft Entra</h3>
+    <label>Directory (tenant) ID<input id="entraTenant" required maxlength="36" spellcheck="false"></label>
+    <label>Staff group object ID<input id="entraGroup" required maxlength="36" spellcheck="false"></label>
+    <button class="primary" type="submit">Save Entra settings</button>
+    <p id="entraSettingsStatus" role="status"></p>
+  </form>
+  <form id="entraPreviewForm">
+    <h3>Reconcile a group members CSV</h3>
+    <p>Use a group export to preview staff matches. New Entra links require Admin verification before sign-in.</p>
+    <p><a href="entra-members-template.csv" download>Download CSV template</a></p>
+    <label>Group members CSV<input name="entraFile" id="entraFile" type="file" accept=".csv" required></label>
+    <button id="entraPreview" type="submit">Preview staff matches</button>
+    <p id="entraPreviewStatus" role="status"></p>
+  </form>
+  <section id="entraResults" hidden>
+    <div class="table-wrap entra-preview-table"><table><thead><tr><th>Directory account</th><th>Action</th></tr></thead><tbody id="entraRows"></tbody></table></div>
+    <div class="section-head"><label><input type="checkbox" id="entraAddNew"> Add unmatched accounts as new staff</label><button id="entraApply" class="primary">Apply staff matches</button></div>
+  </section>
+        </section>
+        <section class="panel" aria-labelledby="notificationSettingsTitle">
+  <form id="notificationSettingsForm">
+    <h3 id="notificationSettingsTitle">Notifications</h3>
+    <fieldset class="recipient-fieldset" aria-describedby="declineRecipientsHelp">
+      <legend>Decline recipients</legend>
+      <p id="declineRecipientsHelp">Choose staff with a work email from this organization. With no recipients selected, declines appear in the Admin notification log.</p>
+      <label>Find staff<input type="search" id="recipientSearch"></label>
+      <div class="recipient-list" id="declineRecipients"></div>
+      <p id="recipientCount" role="status"></p>
+    </fieldset>
+    <div class="actions reminder-controls"><label>Remind every<input type="number" id="reminderInterval" min="1" step="1" required></label><label>Unit<select id="reminderUnit"><option value="days">Days</option><option value="hours">Hours</option></select></label></div>
+    <p>Run reminder check records simulated reminders in Notifications. Email delivery needs a separate connection.</p>
+    <p id="notificationSettingsError" role="status"></p><button class="primary" type="submit">Save notification settings</button>
+  </form>
+        </section>
+        <section class="panel access-rights" aria-labelledby="accessRightsTitle">
+          <div class="section-head"><div><h3 id="accessRightsTitle">Access rights</h3><p>Assign organization roles and enable sign-in after checking each linked Entra identity.</p></div></div>
+          <div class="section-head staff-filters"><label>Find staff by name or email <input type="search" id="accessSearch"></label></div>
+          <div class="table-wrap"><table><thead><tr><th scope="col">Staff member</th><th scope="col">Role</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody id="accessRows"></tbody></table></div>
+          <div class="section-head"><span id="accessPageInfo" role="status"></span><div class="actions"><button id="accessPrevious">Previous</button><button id="accessNext">Next</button></div></div>
+        </section>
+      </div>
+    </section>
+    <section class="panel" id="adminNotifications" hidden>
+      <div class="section-head"><h2>Notification log</h2><button id="remind">Run reminder check</button></div>
+      <p id="notificationSettingsSummary" class="management-note"></p>
+      <ul id="log"></ul>
+    </section>
+    </div>
+  </section>
+  <section id="staff" hidden>
+    <div class="panel"><div class="section-head"><h2>My acknowledgment items</h2></div><div id="cards"></div></div>
+  </section>
+</main>
+<dialog id="editStaffDialog" aria-labelledby="editStaffTitle">
+  <form id="editStaffForm">
+    <div class="section-head"><h2 id="editStaffTitle">Edit staff member</h2><button type="button" data-close="editStaffDialog">Close</button></div>
+    <p id="editStaffOrganization"></p>
+    <label>Name<input id="editStaffName" maxlength="120" required></label>
+    <label>Work email<input id="editStaffEmail" type="email" maxlength="254" required></label>
+    <p id="editStaffError" role="status"></p><button class="primary" type="submit">Save staff member</button>
+  </form>
+</dialog>
+<dialog id="importDialog"><form id="importForm"><div class="section-head"><h2>Import staff</h2><button type="button" data-close="importDialog">Close</button></div><p id="importOrganization"></p><p>Use a CSV or the first worksheet of an Excel (.xlsx) file with <strong>Name</strong> and <strong>Email</strong> in the header row. Staff already in this organization are skipped by email. New staff receive its published documents.</p><p><a href="staff-import-template.csv" download>Download CSV template</a></p><label>Staff file<input name="staffFile" type="file" accept=".csv,.xlsx" required></label><button class="primary" type="submit">Import staff</button><p id="importStatus" role="status"></p></form></dialog>
+<dialog id="organizationDialog"><form id="organizationForm"><div class="section-head"><h2 id="organizationFormTitle">Add organization</h2><button type="button" data-close="organizationDialog">Close</button></div><label>Organization name<input id="organizationName" required maxlength="80"></label><p id="organizationError" role="status"></p><button class="primary" id="organizationSubmit" type="submit">Create organization</button></form></dialog>
+<dialog id="upload"><form id="uploadForm"><div class="section-head"><h2 id="publishTitle">New acknowledgment</h2><button type="button" data-close="upload">Close</button></div><p id="publishScope"></p><label>Title<input name="title" required maxlength="100"></label><label>Version<input name="version" value="1.0" required maxlength="20"></label><label>Content <select name="kind"><option value="statement">Text statement</option><option value="file">File attachment</option></select></label><label id="statementField">Statement<textarea name="statement" rows="6" maxlength="20000" required></textarea></label><label id="fileField" hidden>File<input name="attachment" type="file" accept=".pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.txt,.rtf,.odt,.ods,.odp,.csv"></label><p id="attachmentHelp" hidden>PDFs open in the reader. Other supported files download for review.</p><p>Staff can acknowledge the item and separately agree or decline.</p><label class="check" id="scrollField"><input name="scroll" type="checkbox" checked> Require staff to reach the end when content opens in the reader</label><button class="primary" type="submit">Publish to staff</button><p role="status" id="uploadStatus"></p></form></dialog>
+<dialog id="reader"><div class="section-head"><div><h2 id="docTitle"></h2><p id="docVersion"></p></div><button data-close="reader">Close</button></div><div id="pages" tabindex="0" aria-label="Document pages"></div><footer><p id="progress" role="status"></p><div class="actions"><button id="editAgreement" hidden>Edit agreement response</button><button id="cancelAgreementEdit" hidden>Cancel edit</button><button id="decline" hidden>Decline</button><button id="accept">Acknowledge</button><button id="agree" class="primary">I agree</button></div></footer><form id="declineForm" hidden><label>Reason for declining<textarea id="declineReason" required maxlength="1000" rows="3"></textarea></label><p id="declineError" role="status"></p><div class="actions"><button type="button" id="cancelDecline">Cancel</button><button type="submit">Submit decline</button></div></form></dialog>
+<dialog id="declineNotice" aria-labelledby="declineNoticeTitle"><form method="dialog"><h2 id="declineNoticeTitle">Decline recorded</h2><p id="outreachNotice"></p><p>Reminders will continue while agreement is outstanding.</p><button class="primary" autofocus>OK</button></form></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
