@@ -1,6 +1,7 @@
 export const directoryId = (value) => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 export const localId = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,80}$/i.test(value);
-const roles = new Set(['staff', 'reports', 'admin']);
+import {accessRoles,personal} from './public/roles.js';
+const roles = new Set(Object.keys(accessRoles));
 const validText = (value, limit) => typeof value === 'string' && Boolean(value.trim()) && value.length <= limit;
 const validTime = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000;
 export const needsFile = (document) => document.kind !== 'statement' && document.id !== 'policy';
@@ -40,7 +41,18 @@ export function projectState(state, access) {
     const grant = access.memberships[organization.id];
     if (!grant) return [];
     if (grant.role === 'owner' || grant.role === 'admin') return [organization];
-    const own = grant.role === 'staff';
+    if (grant.role === 'it' || grant.role === 'coordinator') {
+      const base = {id:organization.id,name:organization.name,docs:[],assignments:[],log:[],staff:[]};
+      if (grant.role === 'it') {
+        base.staff = organization.staff.filter(p => personal(p.accessRole || 'staff')).map(
+          ({id,name,email,accessRole,entra,entraVerified}) => ({id,name,email,accessRole,entra,entraVerified}));
+      } else {
+        const {interval,unit} = organization.notificationSettings || {interval:1,unit:'days'};
+        base.notificationSettings = {interval,unit};
+      }
+      return [base];
+    }
+    const own = personal(grant.role);
     const assignments = organization.assignments.filter((item) => !own || item.staff === grant.staffId);
     const docs = new Set(assignments.map((item) => item.doc));
     return [{

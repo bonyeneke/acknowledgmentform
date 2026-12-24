@@ -168,3 +168,8 @@ dialog{box-shadow:0 20px 90px #27113833}
 #deliveryLog li{padding:.75rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 #mailSchedule{color:var(--violet);font-weight:650;background:#f6f2fb}
 #mailResult:empty,#deliveryLog:empty{display:none}
+
+#roleGuide{padding:12px 18px;background:#f8f5fc;color:#47365d;font-size:14px}
+#roleGuide summary{cursor:pointer;color:var(--violet);font-weight:650}
+#roleGuide dt{font-weight:700;margin-top:10px}#roleGuide dd{margin:2px 0}
+#accessRows select{max-width:100%}

@@ -1,3 +1,4 @@
+import {accessRoles, personal, landing, canVisit} from './roles.js';
 import {isValidEmail, readStaffFile} from './staff-import.js';
 import {isDirectoryId, readEntraMembers, reconcileEntraMembers} from './entra-reconciliation.js';
 import {createMigrationBackup} from './migration-backup.js';
@@ -88,7 +89,7 @@ const activeDocuments = (organization = data) => organization.docs.filter((item)
 const family = (document) => document.series || document.id;
 const contentType = (document) => document.kind === 'statement' ? 'Text statement' : document.kind === 'attachment' ? 'File attachment' : document.id === 'policy' ? 'Sample policy' : 'PDF';
 const confirmationType = 'Acknowledgment and agreement';
-const accessRoles = {staff: 'Staff', reports: 'Reports Viewer', admin: 'Organization Admin'};
+
 const staffRole = (person) => Object.hasOwn(accessRoles, person.accessRole) ? person.accessRole : 'staff';
 const defaultNotificationSettings = {recipientIds: [], interval: 1, unit: 'days'};
 const notificationSettings = (organization) => organization.notificationSettings || defaultNotificationSettings;
@@ -133,7 +134,7 @@ function save(message) {
 
 function view() {
   const role = membership().role;
-  const isAdmin = role !== 'staff';
+  const isAdmin = !personal(role);
   document.body.classList.toggle('admin-mode', isAdmin);
   $(isAdmin ? 'adminToolbar' : 'staffToolbar').append($('organizationBar'));
   $('adminToolbar').hidden = !isAdmin;
@@ -141,16 +142,14 @@ function view() {
   $('staff').hidden = isAdmin;
   $('heading').textContent = role === 'reports' ? 'Reports' : isAdmin ? 'Administration' : 'Your acknowledgments';
   const current = adminNavigation.find((button) => button.getAttribute('aria-current') === 'page')?.getAttribute('aria-controls');
-  if (isAdmin && (!current || !canOpenSection(current))) showAdminSection(role === 'reports' ? 'adminReports' : 'adminOverview');
+  if (isAdmin && (!current || !canOpenSection(current))) showAdminSection(landing(role));
   render();
 }
 
 const adminNavigation = Array.from(document.querySelectorAll('.admin-nav button[aria-controls]'));
+function currentRole() { return membership().role; }
 function canOpenSection(section) {
-  const role = membership().role;
-  if (role === 'owner') return true;
-  if (role === 'reports') return section === 'adminReports';
-  return role === 'admin' && section !== 'adminOrganizations';
+  return canVisit(currentRole(),section);
 }
 
 function showAdminSection(section) {
@@ -171,7 +170,7 @@ for (const button of adminNavigation) {
 function updateHeading() {
   const admin = document.body.classList.contains('admin-mode');
   const current = adminNavigation.find(button => button.getAttribute('aria-current') === 'page');
-  $('contextLabel').textContent = admin ? 'Administration' : 'Staff workspace';
+  $('contextLabel').textContent = accessRoles[currentRole()] || (admin ? 'Application Owner' : 'Staff workspace');
   $('heading').textContent = admin ? current?.textContent.trim() || 'Overview' : 'Your acknowledgments';
 }
 $('quickCreate').onclick = () => $('publish').click();
@@ -463,8 +462,15 @@ function renderRoster() {
 }
 
 function renderAccessRights() {
+  const limited = currentRole() === 'it';
+  const panel = document.querySelector('.access-rights');
+  if (limited) $('adminAccess').append(panel);
+  else $('accessHome').after(panel);
+  $('accessHelp').hidden = limited;
+  $('roleGuide').hidden = limited;
+  $('accessRightsTitle').textContent = limited ? 'Manage staff and partner sign-in' : 'Access rights';
   const search = $('accessSearch').value.trim().toLowerCase();
-  const matches = data.staff.filter((person) => person.name.toLowerCase().includes(search) || person.email?.toLowerCase().includes(search));
+  const matches = data.staff.filter(person => !limited || personal(staffRole(person))).filter((person) => person.name.toLowerCase().includes(search) || person.email?.toLowerCase().includes(search));
   accessPage = Math.max(0, Math.min(accessPage, Math.ceil(matches.length / pageSize) - 1));
   const offset = accessPage * pageSize;
   $('accessRows').replaceChildren(...matches.slice(offset, offset + pageSize).map((person) => {
@@ -483,7 +489,7 @@ function renderAccessRights() {
       save('Saved ' + accessRoles[role.value] + ' for ' + person.name + ' in ' + data.name + '.');
       $(role.id)?.focus();
     };
-    roleCell.append(role);
+    roleCell.append(limited ? accessRoles[staffRole(person)] : role);
     const action = node('td');
     if (person.entra) {
       const control = node('button', person.entraVerified ? 'Disable sign-in' : 'Enable sign-in');
@@ -1062,7 +1068,7 @@ $('importDialog').addEventListener('cancel', (event) => {
 
 async function refreshMail(send = false) {
   const org = data.id;
-  if (!org || !['owner','admin'].includes(membership().role)) return;
+  if (!org || !['owner','admin','coordinator'].includes(membership().role)) return;
   $('remind').disabled = true;
   $('mailResult').textContent = send ? 'Checking due emails…' : 'Loading…';
   try {
@@ -1313,7 +1319,7 @@ function checkEnd() {
 $('pages').addEventListener('scroll', checkEnd);
 window.addEventListener('resize', checkEnd);
 async function submitResponse(action, reason) {
-  if (!active || !ready || responding || membership().role !== 'staff') return false;
+  if (!active || !ready || responding || !personal(membership().role)) return false;
   const organization = data;
   const item = active;
   let failure;

@@ -99,4 +99,36 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   const latest = await session('admin');
   latest.organizations.push(backup.organizations[1]);
   assert.equal((await request('admin', '/admin/organizations', 'PUT', latest)).status, 400);
+
+  async function setRole(id,role) {
+    const updated = await session('owner');
+    updated.organizations[0].staff.find(person=>person.id===id).accessRole=role;
+    assert.equal((await request('owner','/admin/organizations','PUT',updated)).status,200);
+  }
+  await setRole('staff','partner');
+  const partner = await session('staff');
+  assert.equal(partner.organizations[0].assignments.length,1);
+  assert.equal((await request('staff','/organizations/one/files/packet')).status,200);
+  assert.equal((await request('staff','/organizations/one/responses/packet','POST',{action:'agree'})).status,200);
+  await setRole('viewer','it');
+  const it = await session('viewer');
+  assert.deepEqual(it.organizations[0].staff.map(p=>p.id),['staff']);
+  assert.deepEqual(it.organizations[0].docs,[]);
+  assert.equal((await request('viewer',inbox)).status,403);
+  assert.equal((await request('viewer','/admin/organizations','PUT',it)).status,403);
+  const toggle = async (who,id,enabled) => request(who,'/organizations/one/staff-access/'+id,'PUT',
+    {enabled,revision:(await session(who)).revision});
+  assert.equal((await toggle('viewer','admin',false)).status,403);
+  assert.equal((await toggle('viewer','staff',false)).status,200);
+  assert.equal((await request('staff','/session')).status,403);
+  assert.equal((await toggle('viewer','staff',true)).status,200);
+  await setRole('viewer','coordinator');
+  const coordinator = await session('viewer');
+  assert.deepEqual(coordinator.organizations[0].assignments,[]);
+  assert.deepEqual(coordinator.organizations[0].staff,[]);
+  assert.equal((await request('viewer',inbox,'POST')).status,200);
+  assert.equal((await request('viewer','/organizations/two/notifications')).status,403);
+  assert.equal((await toggle('viewer','staff',false)).status,403);
+  assert.equal((await request('viewer','/organizations/one/files/packet')).status,404);
+  assert.equal((await request('viewer','/admin/organizations','PUT',coordinator)).status,403);
 });

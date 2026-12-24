@@ -1,3 +1,4 @@
+import {personal} from './public/roles.js';
 import {notifications} from './notifications.js';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -157,7 +158,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       const inbox = pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/notifications$/i);
       if (inbox && ['GET','POST'].includes(method)) {
         const id = inbox[1];
-        if (!['admin','owner'].includes(access.memberships[id]?.role)) return send(response,403,{error:'Admin access required.'});
+        if (!['admin','owner','coordinator'].includes(access.memberships[id]?.role)) return send(response,403,{error:'Admin access required.'});
         if (!mail) return send(response,503,{error:'Email service is disabled.'});
         const result = method === 'POST' ? await mail.run(id,true) : {};
         return send(response,200,{...result,log:await mail.history(id)});
@@ -170,11 +171,14 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       const organization = state.organizations.find((item) => item.id === orgId);
       const admin = grant.role === 'admin' || grant.role === 'owner';
       if (type === 'staff-access' && method === 'PUT') {
-        if (!admin || organization.removed) return send(response, 403, {error: 'Organization admin access is required.'});
+        if ((!admin && grant.role !== 'it') || organization.removed) return send(response, 403, {error: 'Organization admin access is required.'});
         const data = await jsonBody(request, 4096);
         if (data.revision !== revision) throw new Conflict('Records changed since this page loaded. Reload before saving.');
         const staff = organization.staff.find((item) => item.id === id);
         if (!staff || typeof data.enabled !== 'boolean') throw new BadRequest('Select an existing staff member and sign-in status.');
+        if (!admin && (!personal(staff.accessRole || 'staff') || !staff.entra || staff.id === grant.staffId)) {
+          return send(response,403,{error:'IT access is limited to linked staff and partners.'});
+        }
         if (data.enabled && (!staff.entra || staff.entra.tenantId.toLowerCase() !== organization.entraSettings?.tenantId?.toLowerCase())) {
           throw new BadRequest('Link the staff member to an account in this organization’s Entra tenant first.');
         }
@@ -190,19 +194,19 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
           return send(response, 204);
         }
         if (method === 'GET' && organization.docs.some((item) => item.id === id) &&
-          (admin || (grant.role === 'staff' && organization.assignments.some((item) => item.doc === id && item.staff === grant.staffId)))) {
+          (admin || (personal(grant.role) && organization.assignments.some((item) => item.doc === id && item.staff === grant.staffId)))) {
           const file = await storage.read(fileKey(orgId, id));
           if (file) return send(response, 200, file.bytes, {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment'});
         }
         return send(response, 404, {error: 'Attachment not found.'});
       }
-      if (type === 'responses' && method === 'POST' && grant.role === 'staff') {
+      if (type === 'responses' && method === 'POST' && personal(grant.role)) {
         const input = await jsonBody(request, 8192);
         const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
         let snapshot = {state, revision};
         for (let attempt = 0; attempt < 4; attempt += 1) {
           const currentGrant = accessFor(snapshot.state, identity, ownerIdentity).memberships[orgId];
-          if (currentGrant?.role !== 'staff') return send(response, 403, {error: 'Staff access is required.'});
+          if (!personal(currentGrant?.role)) return send(response, 403, {error: 'Staff access is required.'});
           const currentOrg = snapshot.state.organizations.find((item) => item.id === orgId);
           const record = recordResponse(currentOrg, currentGrant.staffId, id, input.action, reason, Date.now());
           if (!record) return send(response, 404, {error: 'No active assignment for this item.'});

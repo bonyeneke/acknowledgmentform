@@ -52,3 +52,15 @@ Before importing real staff, test with one enabled test account and a new assign
 ## Local verification
 
 Use **npm ci**, **npm run build**, and **npm test** in the included source. The tests use synthetic identities and temporary storage. Live Entra consent and managed MySQL connectivity need a test in your GoDaddy account.
+
+## Organization roles
+
+The application owner is configured through OWNER_TENANT_ID and OWNER_OBJECT_ID. Under Settings → Access rights, the owner or organization administrator assigns one role per person per organization. Enable sign-in separately after verifying the Entra identity.
+
+- Organization Administrator manages organization staff, permissions, content, reports, notifications and settings. Only the owner can manage organizations, change tenant IDs or import a migration backup.
+- IT Administrator can enable or disable existing linked Staff and Partner sign-ins. They cannot link new accounts, edit roles or read assignments.
+- Notification Coordinator can review email attempts and trigger due messages. They cannot edit settings or read response records.
+- Reports Viewer can view and export response reports, including decline reasons.
+- Partner and Staff can review their own assignments and respond.
+
+Only Partner and Staff have personal response access. Administrative and reporting roles do not inherit it. The demo previews permissions locally and is unsuitable for confidential data.
