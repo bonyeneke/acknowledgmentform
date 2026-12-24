@@ -1,3 +1,4 @@
+import {notifications} from './notifications.js';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {extname, resolve} from 'node:path';
@@ -68,6 +69,7 @@ function decodeBackup(backup) {
   const required = new Set();
   for (const organization of organizations) {
     for (const person of organization.staff) person.entraVerified = false;
+    for (const item of organization.assignments) delete item.assignedAt;
     for (const document of organization.docs) {
       if (needsFile(document)) required.add(fileKey(organization.id, document.id));
     }
@@ -88,7 +90,7 @@ function decodeBackup(backup) {
   return organizations;
 }
 
-export function createApplication({storage, identify, authRoute, ownerIdentity, migrateLimit = 128 * megabyte}) {
+export function createApplication({storage, mail, identify, authRoute, ownerIdentity, migrateLimit = 128 * megabyte}) {
   return async (request, response) => {
     try {
       const url = new URL(request.url, 'http://application.invalid');
@@ -130,7 +132,9 @@ export function createApplication({storage, identify, authRoute, ownerIdentity, 
             if (needsFile(document) && !old.has(key) && !await storage.read(key)) throw new BadRequest('An uploaded attachment is missing.');
           }
         }
-        return send(response, 200, {revision: await storage.write(stateKey, encode({organizations}), revision)});
+        const next = await storage.write(stateKey, encode({organizations}), revision);
+        void mail?.tick();
+        return send(response, 200, {revision:next});
       }
 
       if (method === 'POST' && pathname === '/api/admin/migration') {
@@ -150,6 +154,14 @@ export function createApplication({storage, identify, authRoute, ownerIdentity, 
         return send(response, 200, {revision: next, organizations: organizations.length, staff: organizations.reduce((count, item) => count + item.staff.length, 0)});
       }
 
+      const inbox = pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/notifications$/i);
+      if (inbox && ['GET','POST'].includes(method)) {
+        const id = inbox[1];
+        if (!['admin','owner'].includes(access.memberships[id]?.role)) return send(response,403,{error:'Admin access required.'});
+        if (!mail) return send(response,503,{error:'Email service is disabled.'});
+        const result = method === 'POST' ? await mail.run(id,true) : {};
+        return send(response,200,{...result,log:await mail.history(id)});
+      }
       const route = pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/(files|responses|staff-access)\/([a-z0-9-]+)$/i);
       if (!route || !localId(route[1]) || !localId(route[3])) return send(response, 404, {error: 'Not found.'});
       const [, orgId, type, id] = route;
@@ -232,7 +244,9 @@ async function start() {
     const auth = entraAuthentication(env);
     const storage = await mysqlStorage(env);
     const ownerIdentity = {tenantId: env.OWNER_TENANT_ID.toLowerCase(), objectId: env.OWNER_OBJECT_ID.toLowerCase()};
-    handler = createApplication({storage, identify: auth.identify, authRoute: auth.route, ownerIdentity});
+    const mail = env.ACK_EMAIL_ENABLED === 'false' ? null : notifications({storage,origin:new URL(env.APP_ORIGIN).origin});
+    mail?.start();
+    handler = createApplication({storage, mail, identify: auth.identify, authRoute: auth.route, ownerIdentity});
   } catch (error) {
     console.error('GoDaddy startup configuration is incomplete:', error.code || error.name);
   }

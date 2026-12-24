@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {createApplication} from '../server.js';
+import {notifications} from '../notifications.js';
 import {testStorage} from '../storage.js';
 
 const tenant = '10000000-0000-4000-8000-000000000000';
@@ -22,7 +23,7 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   const directory = await mkdtemp(join(tmpdir(), 'acknowledgment-'));
   const storage = testStorage(directory);
   const handler = createApplication({
-    storage, identify: (request) => identities[request.headers['x-test-user']], ownerIdentity: identities.owner
+    storage, mail:notifications({storage, origin:'https://example.org',deliver:async ()=>'test'}), identify: (request) => identities[request.headers['x-test-user']], ownerIdentity: identities.owner
   });
   const server = createServer(handler);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -62,6 +63,14 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
     assert.equal((await request('owner', '/organizations/' + org + '/staff-access/' + user, 'PUT', {enabled: true, revision: admin.revision})).status, 200);
   }
 
+  const inbox = '/organizations/one/notifications';
+  assert.equal((await request('staff',inbox,'POST')).status,403);
+  assert.equal((await request('viewer',inbox)).status,403);
+  assert.equal((await request('admin','/organizations/two/notifications')).status,403);
+  assert.equal((await request('admin',inbox)).status,200);
+  const check = await (await request('owner',inbox,'POST')).json();
+  assert.equal(check.failed,1);
+  assert.match(check.log[0].message,/Missing email/);
   const staff = await session('staff');
   assert.equal(staff.organizations.length, 1);
   assert.deepEqual(staff.organizations[0].staff.map((person) => person.id), ['staff']);

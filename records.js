@@ -144,7 +144,7 @@ export function mergeAdminChanges(existing, proposed, access) {
       const key = item.staff + '/' + item.doc;
       const original = oldAssignments.get(key);
       oldAssignments.delete(key);
-      return {...(original || {staff: item.staff, doc: item.doc, due: item.due}), ...(item.reminded ? {reminded: item.reminded} : {})};
+      return {...(original || {staff: item.staff, doc: item.doc, due: item.due, assignedAt: Date.now()}), ...(item.reminded ? {reminded: item.reminded} : {})};
     });
     requireValue(!oldAssignments.size, 'Existing assignments must be retained.');
     merged.set(incoming.id, {...incoming, assignments});

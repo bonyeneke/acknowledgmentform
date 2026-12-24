@@ -163,3 +163,8 @@ dialog{box-shadow:0 20px 90px #27113833}
 }
 @media(max-width:520px){#overviewRows tr{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:375px){.paper{display:none}.intro h1,.intro p{max-width:100%}.admin-nav button{flex-basis:100%}}
+
+#deliveryLog{list-style:none;padding:0 1.2rem;margin:0;max-height:24rem;overflow:auto}
+#deliveryLog li{padding:.75rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#mailSchedule{color:var(--violet);font-weight:650;background:#f6f2fb}
+#mailResult:empty,#deliveryLog:empty{display:none}

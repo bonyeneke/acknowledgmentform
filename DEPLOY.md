@@ -37,7 +37,17 @@ Enable the managed database. GoDaddy supplies DB_HOST, DB_PORT, DB_NAME, DB_USER
 
 The initial import accepts one complete backup into an empty application. If different browser profiles contain different records, keep each export and reconcile them before importing. Imported sign-in links start disabled so a link can be verified before it grants access. Test migration in an unused deployment or database. A GoDaddy preview may share the published app’s database.
 
-Automatic Graph directory sync and outgoing email are separate integrations. The package includes the existing group CSV reconciliation and notification log.
+Automatic Graph directory sync is separate. The application uses the staff records and sign-in settings stored locally. Disable sign-in in this app for leavers.
+
+## Automatic assignment emails and reminders
+
+The server starts the worker by default. Set ACK_EMAIL_ENABLED=false before starting a preview or staging instance that must not email staff. Keep only the intended production deployment enabled. The worker uses the GoDaddy local JSON email gateway at http://127.0.0.1:2525/api/email/send with the hosting account's default sender. No SMTP password is required. Confirm that the hosting plan supplies this endpoint and keeps the Node.js process running. There is no external wake-up service. A stopped process checks again at startup.
+
+The server checks every minute without a signed-in browser and after admin saves. Only staff with enabled local Entra sign-in in the matching tenant qualify. Use their correct work email. New assignments trigger a separate notification. Existing and imported assignments enter the reminder schedule without a new assignment blast. The first eligible run after 08:00 Africa/Lagos can contact all outstanding staff. Each person receives one summary per organization per reminder run. A new assignment email counts towards that item's interval. Daily schedules use calendar days. Hourly schedules use elapsed hours. Existing custom frequencies are preserved. Declines remain outstanding until acknowledgment and agreement are both recorded.
+
+In Settings choose the interval. Notifications shows the most recent 500 email attempts per organization. Refresh log reads history without sending. Send due emails can run before 08:00 but respects prior sends and retry delays. Failed attempts retry after 15 minutes with exponential backoff up to one day. A gateway receipt confirms acceptance only. After an ambiguous timeout or crash, a retry may duplicate an accepted message. History and send times use separate MySQL records and are not included in browser backups.
+
+Before importing real staff, test with one enabled test account and a new assignment. Check the receipt and inbox, leave the item outstanding through the next scheduled run, then complete both steps and confirm the reminders stop.
 
 ## Local verification
 

@@ -140,7 +140,7 @@
       <p id="recipientCount" role="status"></p>
     </fieldset>
     <div class="actions reminder-controls"><label>Remind every<input type="number" id="reminderInterval" min="1" step="1" required></label><label>Unit<select id="reminderUnit"><option value="days">Days</option><option value="hours">Hours</option></select></label></div>
-    <p>Run reminder check records simulated reminders in Notifications. Email delivery needs a separate connection.</p>
+    <p>Daily reminders run at 08:00 Nigeria time (WAT). Hourly schedules use the selected interval. Completed items and archived documents are excluded.</p>
     <p id="notificationSettingsError" role="status"></p><button class="primary" type="submit">Save notification settings</button>
   </form>
         </section>
@@ -153,7 +153,8 @@
       </div>
     </section>
     <section class="panel" id="adminNotifications" hidden>
-      <div class="section-head"><h2>Notification log</h2><button id="remind">Run reminder check</button></div>
+      <div class="section-head"><h2>Notification log</h2><div class="actions"><button id="refreshMail">Refresh log</button><button class="primary" id="remind">Send due emails</button></div>
+      <p class="report-note" id="mailSchedule"></p><p class="report-note">GoDaddy · Only staff with enabled Microsoft sign-in receive emails. Acceptance confirms gateway submission, not inbox delivery.</p><p id="mailResult" class="report-note" role="status"></p><ul id="deliveryLog"></ul>
       <p id="notificationSettingsSummary" class="management-note"></p>
       <ul id="log"></ul>
     </section>

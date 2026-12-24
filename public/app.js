@@ -155,6 +155,7 @@ function canOpenSection(section) {
 
 function showAdminSection(section) {
   if (!canOpenSection(section)) return;
+  if (section === 'adminNotifications') void refreshMail();
   for (const button of adminNavigation) {
     const target = button.getAttribute('aria-controls');
     const selected = target === section;
@@ -176,6 +177,12 @@ function updateHeading() {
 $('quickCreate').onclick = () => $('publish').click();
 function render() {
   updateHeading();
+  if ($('deliveryLog').dataset.org !== data.id) {
+    $('deliveryLog').dataset.org = data.id;
+    $('deliveryLog').replaceChildren();
+    $('mailResult').textContent = '';
+    if (!$('adminNotifications').hidden) void refreshMail();
+  }
   const available = availableOrganizations();
   $('organization').replaceChildren(...(available.length ? available.map((organization) => new Option(organization.name, organization.id)) : [new Option('No active organizations', '')]));
   $('organization').value = data.id;
@@ -223,6 +230,7 @@ function render() {
   });
   $('cards').replaceChildren(...(cards.length ? cards : [node('p', 'No documents assigned.', 'empty')]));
   const settings = notificationSettings(data);
+  $('mailSchedule').textContent = 'Reminders ' + cadence(settings) + (settings.unit === 'days' ? ' at 08:00 WAT' : '') + ' · One summary per person. New assignments are notified separately.';
   const recipients = declineRecipients(data);
   $('notificationSettingsSummary').textContent = data.id ? 'Reminders ' + cadence(settings) + ' · ' +
     (recipients.length ? recipients.length + ' configured decline recipient(s)' : 'Declines logged for Admin') : '';
@@ -662,7 +670,7 @@ function staffResponseRow(item, now) {
 
 function assign(person, document, organization = data) {
   organization.assignments.push({staff: person.id, doc: document.id, due: Date.now() + 7 * day});
-  organization.log.unshift({at: Date.now(), message: 'Assignment email simulated for ' + person.name + ' · ' + document.title});
+  organization.log.unshift({at: Date.now(), message: 'Assigned to ' + person.name + ' · ' + document.title});
 }
 
 function csvCell(value) {
@@ -1052,20 +1060,28 @@ $('importDialog').addEventListener('cancel', (event) => {
   if ($('importForm').querySelector('[type=submit]').disabled) event.preventDefault();
 });
 
-$('remind').onclick = () => {
-  const now = Date.now();
-  const settings = notificationSettings(data);
-  const activeIds = new Set(activeDocuments().map((item) => item.id));
-  const eligible = data.assignments.filter((item) => activeIds.has(item.doc) && !resolved(item) &&
-    (item.declinedAt || item.due <= now + 3 * day) && (!item.reminded || now - item.reminded >= reminderInterval(settings)));
-  eligible.forEach((item) => {
-    item.reminded = now;
-    const message = item.declinedAt ? 'Agreement follow-up reminder simulated for ' : 'Reminder email simulated for ';
-    const person = staff(item.staff);
-    data.log.unshift({at: now, message: message + person.name + (person.email ? ' (' + person.email + ')' : '') + ' · ' + doc(item.doc).title});
-  });
-  save(eligible.length ? eligible.length + ' simulated reminder(s) added to the log.' : 'No reminders due. The configured reminder interval is ' + cadence(settings) + '.');
-};
+async function refreshMail(send = false) {
+  const org = data.id;
+  if (!org || !['owner','admin'].includes(membership().role)) return;
+  $('remind').disabled = true;
+  $('mailResult').textContent = send ? 'Checking due emails…' : 'Loading…';
+  try {
+    await saveQueue;
+    if (saveFailed) throw Error('Reload before checking notifications.');
+    const result = await (await api('/organizations/'+org+'/notifications',{method:send?'POST':'GET'})).json();
+    if (data.id !== org) return;
+    $('deliveryLog').replaceChildren(...result.log.map(entry => {
+      const li = node('li',entry.message);
+      li.append(node('small',timestamp(entry.at)));
+      return li;
+    }));
+    $('mailResult').textContent = result.busy ? 'Check in progress. Refresh the log shortly.' :
+      send ? 'Accepted: '+result.accepted+' · Failed: '+result.failed : result.log.length ? 'Recent email attempts' : 'No email attempts recorded yet.';
+  } catch (error) { if (org === data.id) $('mailResult').textContent = error.message; }
+  finally { if (org === data.id) $('remind').disabled = false; }
+}
+$('remind').onclick = () => refreshMail(true);
+$('refreshMail').onclick = () => refreshMail();
 
 async function readOrWritePdf(id, file, organizationId = data.id) {
   const path = '/organizations/' + organizationId + '/files/' + id;
