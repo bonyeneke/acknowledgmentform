@@ -173,3 +173,12 @@ dialog{box-shadow:0 20px 90px #27113833}
 #roleGuide summary{cursor:pointer;color:var(--violet);font-weight:650}
 #roleGuide dt{font-weight:700;margin-top:10px}#roleGuide dd{margin:2px 0}
 #accessRows select{max-width:100%}
+
+#roleDialog,#grantDialog{max-width:530px}
+#permissionList,#grantList{border:1px solid var(--line);border-radius:12px;padding:4px 16px;margin:16px 0}
+#roleError,#editStaffError{color:#a12644}
+#accessRows button,#rosterRows button{margin:3px;white-space:normal}
+#roleList .actions{flex-shrink:0}
+#roleList .card{overflow-wrap:anywhere;flex-wrap:wrap}
+#roleList small{margin-top:4px}
+#contextLabel{overflow-wrap:anywhere;max-width:70%}

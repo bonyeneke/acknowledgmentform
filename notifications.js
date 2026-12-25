@@ -113,5 +113,6 @@ export function notifications({storage, origin, deliver = gateway, clock = Date.
     } catch { console.error('Notification storage unavailable'); }
     finally { running = false; }
   }
-  return {run,history,tick,start(){setInterval(tick,60000).unref();void tick();}};
+  return {run,history,tick,invite:person=>deliver({to:[person.email],subject:'Staff Acknowledgments — sign in with Microsoft',
+    text:'Your access is ready. Use your work Microsoft account to sign in at '+origin+'/auth/login?tenant='+encodeURIComponent(person.entra.tenantId)}),start(){setInterval(tick,60000).unref();void tick();}};
 }

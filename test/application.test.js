@@ -23,7 +23,7 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   const directory = await mkdtemp(join(tmpdir(), 'acknowledgment-'));
   const storage = testStorage(directory);
   const handler = createApplication({
-    storage, mail:notifications({storage, origin:'https://example.org',deliver:async ()=>'test'}), identify: (request) => identities[request.headers['x-test-user']], ownerIdentity: identities.owner
+    storage, mail:{...notifications({storage, origin:'https://example.org',deliver:async ()=>'test'}),tick:async()=>{}}, identify: (request) => identities[request.headers['x-test-user']], ownerIdentity: identities.owner
   });
   const server = createServer(handler);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -115,7 +115,13 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   assert.deepEqual(it.organizations[0].staff.map(p=>p.id),['staff']);
   assert.deepEqual(it.organizations[0].docs,[]);
   assert.equal((await request('viewer',inbox)).status,403);
-  assert.equal((await request('viewer','/admin/organizations','PUT',it)).status,403);
+  const forged=structuredClone(it);
+  forged.organizations[0].staff[0].roles=['admin'];
+  assert.equal((await request('viewer','/admin/organizations','PUT',forged)).status,400);
+  it.organizations[0].staff.push({id:'new',name:'New person',email:'new@example.org'});
+  assert.equal((await request('viewer','/admin/organizations','PUT',it)).status,200);
+  assert.ok((await session('owner')).organizations[0].assignments.some(a=>a.staff==='new'));
+  assert.equal((await session('viewer')).organizations[0].assignments.length,0);
   const toggle = async (who,id,enabled) => request(who,'/organizations/one/staff-access/'+id,'PUT',
     {enabled,revision:(await session(who)).revision});
   assert.equal((await toggle('viewer','admin',false)).status,403);
@@ -131,4 +137,44 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   assert.equal((await toggle('viewer','staff',false)).status,403);
   assert.equal((await request('viewer','/organizations/one/files/packet')).status,404);
   assert.equal((await request('viewer','/admin/organizations','PUT',coordinator)).status,403);
+
+  const update=async (who,input)=>request(who,'/admin/organizations','PUT',input);
+  const configuration=await session('owner');
+  const org=configuration.organizations[0];
+  org.customRoles=[{id:'custom-audit',name:'Audit Lead',permissions:['reports','notify']}];
+  org.staff.find(p=>p.id==='viewer').roles=['it','custom-audit'];
+  org.assignments.push({staff:'viewer',doc:'packet',due});
+  org.staff.push({id:'owner',name:'Owner',entra:identities.owner});
+  org.assignments.push({staff:'owner',doc:'packet',due});
+  assert.equal((await update('owner',configuration)).status,200);
+  const multi=await session('viewer');
+  assert.deepEqual(multi.memberships.one.grants.sort(),['directory','notify','reports']);
+  assert.equal((await request('viewer',inbox)).status,200);
+  assert.equal((await request('viewer','/organizations/one/files/packet')).status,200);
+  for(const who of ['viewer','owner','admin']){
+    const result=await request(who,'/organizations/one/responses/packet','POST',{action:'acknowledge'});
+    assert.equal(result.status,200);
+    assert.equal((await result.json()).record.staff,who);
+  }
+  const roster=await session('viewer');
+  roster.organizations[0].staff.find(p=>p.id==='new').name='Updated by IT';
+  assert.equal((await update('viewer',roster)).status,200);
+  assert.equal((await session('owner')).organizations[0].staff.find(p=>p.id==='new').name,'Updated by IT');
+  assert.equal((await toggle('viewer','owner',false)).status,403);
+  const altered=await session('admin');
+  altered.organizations[0].customRoles[0].permissions.push('publish');
+  assert.equal((await update('admin',altered)).status,400);
+  const next=await session('owner');
+  next.organizations[0].staff.find(p=>p.id==='viewer').roles=['publisher'];
+  assert.equal((await update('owner',next)).status,200);
+  const publication=await session('viewer');
+  const source=publication.organizations[0];
+  source.docs.push({id:'policy2',kind:'statement',title:'New policy',statement:'Test',version:'1'});
+  source.assignments.push({staff:'admin',doc:'policy2',due});
+  source.staff[0].name='Unauthorized edit';
+  assert.equal((await update('viewer',publication)).status,200);
+  const actual=(await session('owner')).organizations[0];
+  assert.ok(actual.docs.some(d=>d.id==='policy2'));
+  assert.notEqual(actual.staff[0].name,'Unauthorized edit');
+  assert.equal((await toggle('viewer','staff',false)).status,403);
 });

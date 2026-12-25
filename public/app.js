@@ -1,4 +1,4 @@
-import {accessRoles, personal, landing, canVisit} from './roles.js';
+import {accessRoles, assigned, ordinary, catalog, rights, permissions, landing, canVisit} from './roles.js';
 import {isValidEmail, readStaffFile} from './staff-import.js';
 import {isDirectoryId, readEntraMembers, reconcileEntraMembers} from './entra-reconciliation.js';
 import {createMigrationBackup} from './migration-backup.js';
@@ -39,7 +39,7 @@ const organizations = session.organizations;
 const availableOrganizations = () => organizations.filter((organization) => !organization.removed);
 const emptyOrganization = {id: '', name: '', staff: [], docs: [], assignments: [], log: []};
 let data = availableOrganizations()[0] || emptyOrganization;
-const membership = (id = data.id) => session.owner ? {role: 'owner'} : session.memberships[id] || {};
+const membership = (id = data.id) => session.memberships[id] || (session.owner ? {role:'owner',roles:['owner'],grants:Object.keys(permissions)} : {});
 let currentStaff = membership().staffId || '';
 let saveQueue = Promise.resolve();
 let saveFailed = false;
@@ -90,7 +90,7 @@ const family = (document) => document.series || document.id;
 const contentType = (document) => document.kind === 'statement' ? 'Text statement' : document.kind === 'attachment' ? 'File attachment' : document.id === 'policy' ? 'Sample policy' : 'PDF';
 const confirmationType = 'Acknowledgment and agreement';
 
-const staffRole = (person) => Object.hasOwn(accessRoles, person.accessRole) ? person.accessRole : 'staff';
+
 const defaultNotificationSettings = {recipientIds: [], interval: 1, unit: 'days'};
 const notificationSettings = (organization) => organization.notificationSettings || defaultNotificationSettings;
 const eligibleRecipient = (person) => Boolean(person.email && isValidEmail(person.email));
@@ -116,7 +116,7 @@ function node(tag, value, className) {
 }
 
 function save(message) {
-  const changes = structuredClone(organizations.filter((item) => ['owner', 'admin'].includes(membership(item.id).role)));
+  const changes = structuredClone(organizations.filter(item => session.owner || item.id===data.id));
   $('notice').textContent = 'Saving…';
   render();
   saveQueue = saveQueue.then(async () => {
@@ -124,6 +124,13 @@ function save(message) {
     try {
       const result = await (await api('/admin/organizations', {method: 'PUT', body: JSON.stringify({revision: session.revision, organizations: changes})})).json();
       session.revision = result.revision;
+      if(session.owner) {
+        const fresh=await (await api('/session')).json();
+        session.memberships=fresh.memberships;
+        currentStaff=membership().staffId||'';
+        $('switchView').hidden=!currentStaff;
+        render();
+      }
       $('notice').textContent = message;
     } catch (error) {
       saveFailed = true;
@@ -132,9 +139,12 @@ function save(message) {
   });
 }
 
-function view() {
+$('switchView').onclick = () => view(document.body.classList.contains('admin-mode'));
+function view(personalView = false) {
   const role = membership().role;
-  const isAdmin = !personal(role);
+  const isAdmin = grants().length>0 && !personalView;
+  $('switchView').hidden = !grants().length || !membership().staffId;
+  $('switchView').textContent = isAdmin ? 'My acknowledgments' : 'Administration';
   document.body.classList.toggle('admin-mode', isAdmin);
   $(isAdmin ? 'adminToolbar' : 'staffToolbar').append($('organizationBar'));
   $('adminToolbar').hidden = !isAdmin;
@@ -142,14 +152,16 @@ function view() {
   $('staff').hidden = isAdmin;
   $('heading').textContent = role === 'reports' ? 'Reports' : isAdmin ? 'Administration' : 'Your acknowledgments';
   const current = adminNavigation.find((button) => button.getAttribute('aria-current') === 'page')?.getAttribute('aria-controls');
-  if (isAdmin && (!current || !canOpenSection(current))) showAdminSection(landing(role));
+  if (isAdmin && (!current || !canOpenSection(current))) showAdminSection(landing(grants()));
   render();
 }
 
 const adminNavigation = Array.from(document.querySelectorAll('.admin-nav button[aria-controls]'));
+function grants(){return membership().grants || [];}
+function roleLabel(){return currentRole()==='owner'?'Application Owner':labels(membership().roles||['staff']);}
 function currentRole() { return membership().role; }
 function canOpenSection(section) {
-  return canVisit(currentRole(),section);
+  return canVisit(currentRole(),section,grants());
 }
 
 function showAdminSection(section) {
@@ -170,7 +182,7 @@ for (const button of adminNavigation) {
 function updateHeading() {
   const admin = document.body.classList.contains('admin-mode');
   const current = adminNavigation.find(button => button.getAttribute('aria-current') === 'page');
-  $('contextLabel').textContent = accessRoles[currentRole()] || (admin ? 'Application Owner' : 'Staff workspace');
+  $('contextLabel').textContent = admin ? roleLabel() : 'Staff workspace';
   $('heading').textContent = admin ? current?.textContent.trim() || 'Overview' : 'Your acknowledgments';
 }
 $('quickCreate').onclick = () => $('publish').click();
@@ -418,6 +430,7 @@ $('entraApply').onclick = () => {
   let linked = 0;
   let added = 0;
   for (const {member, person, action} of matches) {
+    if (person && !manageable(person)) continue;
     if (action === 'review' || (action === 'add' && !additions)) continue;
     const entra = {tenantId, objectId: member.objectId};
     if (person) {
@@ -441,7 +454,7 @@ $('entraApply').onclick = () => {
 function renderRoster() {
   $('rosterTitle').textContent = data.id ? 'Staff roster · ' + data.name + ' (' + data.staff.length + ')' : 'Staff roster';
   const search = $('rosterSearch').value.trim().toLowerCase();
-  const matches = data.staff.filter((person) => person.name.toLowerCase().includes(search) || person.email?.includes(search));
+  const matches = data.staff.filter(manageable).filter((person) => person.name.toLowerCase().includes(search) || person.email?.includes(search));
   rosterPage = Math.max(0, Math.min(rosterPage, Math.ceil(matches.length / pageSize) - 1));
   const offset = rosterPage * pageSize;
   $('rosterRows').replaceChildren(...matches.slice(offset, offset + pageSize).map((person) => {
@@ -451,6 +464,22 @@ function renderRoster() {
     edit.setAttribute('aria-label', 'Edit staff member ' + person.name);
     edit.onclick = () => openStaffEditor(person);
     actions.append(edit);
+    if(person.email && person.entraVerified) {
+      const invite=node('button','Resend sign-in link');
+      invite.onclick=async()=>{
+        if(!confirm('Send the Microsoft sign-in link to '+person.email+'?')) return;
+        invite.disabled=true;
+        try {
+          const org=data.id;
+          await saveQueue;
+          if(saveFailed) throw Error('Reload before inviting staff.');
+          await api('/organizations/'+org+'/invite/'+person.id,{method:'POST'});
+          $('notice').textContent='Sign-in invitation accepted by the mail gateway.';
+        } catch(error){$('notice').textContent=error.message;}
+        finally {invite.disabled=false;}
+      };
+      actions.append(invite);
+    }
     const name = node('td', person.name);
     if (person.entra) name.append(node('small', 'Entra object ID on file'));
     row.append(name, node('td', person.email || 'Email missing'), actions);
@@ -461,8 +490,71 @@ function renderRoster() {
   $('rosterNext').disabled = offset + pageSize >= matches.length;
 }
 
+function fullAccess(){return ['owner','admin'].includes(currentRole());}
+function manageable(p){if(membership().protectedId===p.id) return false;return fullAccess() || (!p.restricted && ordinary(p));}
+function labels(ids){const names=catalog(data);return ids.map(id=>names[id]||id).join(' · ');}
+function choices(container,entries,selected){
+  $(container).replaceChildren(...Object.entries(entries).map(([id,title])=>{
+    const label=node('label','','check');
+    const check=node('input');check.type='checkbox';check.value=id;check.checked=selected.includes(id);
+    label.append(check,document.createTextNode(title));return label;
+  }));
+}
+function checked(container){return [...$(container).querySelectorAll('input:checked')].map(c=>c.value);}
+function editGrants(person){
+  if(!fullAccess()) return;
+  const {staff:base,...options}=catalog(data);
+  $('grantTitle').textContent='Roles for '+person.name;
+  choices('grantList',options,assigned(person));
+  $('grantForm').onsubmit=e=>{
+    e.preventDefault();
+    const ids=checked('grantList');
+    person.roles=ids.length?ids:['staff'];
+    delete person.accessRole;
+    $('grantDialog').close();
+    save('Updated roles for '+person.name+'.');
+  };
+  $('grantDialog').showModal();
+}
+function renderCustomRoles(){
+  $('newRole').disabled=!data.id;
+  if(currentRole()!=='owner') return;
+  const list=data.customRoles||[];
+  $('roleList').replaceChildren(...(list.length?list.map(role=>{
+    const card=node('div','','card'),info=node('div'),actions=node('div','','actions');
+    const count=data.staff.filter(p=>assigned(p).includes(role.id)).length;
+    info.append(node('strong',role.name+' · '+count+' assigned'),node('small',role.permissions.map(id=>permissions[id]).join(' · ')));
+    const edit=node('button','Edit'),remove=node('button','Delete');
+    edit.onclick=()=>editCustom(role);remove.disabled=count>0;
+    remove.title=count?'Unassign this role first':'Delete role';
+    remove.onclick=()=>{
+      if(!confirm('Delete '+role.name+'?')) return;
+      data.customRoles=list.filter(r=>r!==role);save('Role deleted.');
+    };
+    actions.append(edit,remove);card.append(info,actions);return card;
+  }):[node('p','No custom roles yet. Use New role to choose permissions.','empty')]));
+}
+$('newRole').onclick=()=>editCustom();
+function editCustom(role){
+  if(currentRole()!=='owner') return;
+  $('roleError').textContent='';
+  $('roleName').value=role?.name||'';
+  choices('permissionList',permissions,role?.permissions||[]);
+  $('roleForm').onsubmit=e=>{
+    e.preventDefault();
+    const name=$('roleName').value.trim(), ids=checked('permissionList');
+    const duplicate=Object.entries({...catalog(data),owner:'Application Owner'}).some(([id,n])=>id!==role?.id && n.toLowerCase()===name.toLowerCase());
+    if(!name||duplicate||!ids.length){$('roleError').textContent='Choose a unique name and at least one permission.';return;}
+    if(role) Object.assign(role,{name,permissions:ids});
+    else (data.customRoles ||= []).push({id:'custom-'+crypto.randomUUID(),name,permissions:ids});
+    $('roleDialog').close();save('Saved role '+name+'.');
+  };
+  $('roleDialog').showModal();
+}
+
 function renderAccessRights() {
-  const limited = currentRole() === 'it';
+  const limited = !fullAccess();
+  renderCustomRoles();
   const panel = document.querySelector('.access-rights');
   if (limited) $('adminAccess').append(panel);
   else $('accessHome').after(panel);
@@ -470,7 +562,7 @@ function renderAccessRights() {
   $('roleGuide').hidden = limited;
   $('accessRightsTitle').textContent = limited ? 'Manage staff and partner sign-in' : 'Access rights';
   const search = $('accessSearch').value.trim().toLowerCase();
-  const matches = data.staff.filter(person => !limited || personal(staffRole(person))).filter((person) => person.name.toLowerCase().includes(search) || person.email?.toLowerCase().includes(search));
+  const matches = data.staff.filter(person => !limited || manageable(person)).filter((person) => person.name.toLowerCase().includes(search) || person.email?.toLowerCase().includes(search));
   accessPage = Math.max(0, Math.min(accessPage, Math.ceil(matches.length / pageSize) - 1));
   const offset = accessPage * pageSize;
   $('accessRows').replaceChildren(...matches.slice(offset, offset + pageSize).map((person) => {
@@ -478,18 +570,14 @@ function renderAccessRights() {
     const identity = node('td', person.name);
     identity.append(node('small', person.email || 'Email missing'));
     const roleCell = node('td');
-    const role = node('select');
-    role.setAttribute('aria-label', 'Role for ' + person.name);
-    role.id = 'access-role-' + person.id;
-    role.replaceChildren(...Object.entries(accessRoles).map(([value, title]) => new Option(title, value)));
-    role.value = staffRole(person);
-    role.onchange = () => {
-      if (!Object.hasOwn(accessRoles, role.value)) return;
-      person.accessRole = role.value;
-      save('Saved ' + accessRoles[role.value] + ' for ' + person.name + ' in ' + data.name + '.');
-      $(role.id)?.focus();
-    };
-    roleCell.append(limited ? accessRoles[staffRole(person)] : role);
+    if (membership().protectedId===person.id || (session.owner && membership().staffId===person.id)) {
+      row.append(identity,node('td','Application Owner'),node('td','Protected'));
+      return row;
+    }
+    const role = node('button',labels(assigned(person)));
+    role.setAttribute('aria-label','Roles for '+person.name);
+    role.onclick=()=>editGrants(person);
+    roleCell.append(limited ? labels(assigned(person)) : role);
     const action = node('td');
     if (person.entra) {
       const control = node('button', person.entraVerified ? 'Disable sign-in' : 'Enable sign-in');
@@ -548,7 +636,10 @@ $('notificationSettingsForm').onsubmit = (event) => {
   save(message);
 };
 
+$('addStaff').onclick=()=>openStaffEditor({id:crypto.randomUUID(),name:''});
 function openStaffEditor(person) {
+  $('editStaffTitle').textContent=person.name?'Edit staff member':'Add staff member';
+  $('linkObject').value=person.entra?.objectId || '';
   staffToEdit = {organization: data, person};
   $('editStaffOrganization').textContent = data.name;
   $('editStaffName').value = person.name;
@@ -571,8 +662,21 @@ $('editStaffForm').onsubmit = (event) => {
     $('editStaffEmail').focus();
     return;
   }
+  const objectId=$('linkObject').value.trim().toLowerCase();
+  if(objectId && (!organization.entraSettings?.tenantId || !isDirectoryId(objectId) || organization.staff.some(p=>p!==person && p.entra?.objectId?.toLowerCase()===objectId))){
+    $('editStaffError').textContent='Use a unique object ID from the configured tenant.';return;
+  }
+  if((person.entra?.objectId?.toLowerCase()||'')!==objectId){
+    person.entraVerified=false;
+    if(objectId) person.entra={tenantId:organization.entraSettings.tenantId,objectId};
+    else delete person.entra;
+  }
   person.name = name;
   person.email = email;
+  if(!organization.staff.includes(person)){
+    organization.staff.push(person);
+    activeDocuments(organization).forEach(doc=>assign(person,doc,organization));
+  }
   $('editStaffDialog').close();
   save('Saved staff details for ' + name + '.');
 };
@@ -1068,7 +1172,7 @@ $('importDialog').addEventListener('cancel', (event) => {
 
 async function refreshMail(send = false) {
   const org = data.id;
-  if (!org || !['owner','admin','coordinator'].includes(membership().role)) return;
+  if (!org || !grants().includes('notify')) return;
   $('remind').disabled = true;
   $('mailResult').textContent = send ? 'Checking due emails…' : 'Loading…';
   try {
@@ -1319,13 +1423,14 @@ function checkEnd() {
 $('pages').addEventListener('scroll', checkEnd);
 window.addEventListener('resize', checkEnd);
 async function submitResponse(action, reason) {
-  if (!active || !ready || responding || !personal(membership().role)) return false;
+  if (!active || !ready || responding || !membership().staffId) return false;
   const organization = data;
   const item = active;
   let failure;
   responding = true;
   checkEnd();
   try {
+    await saveQueue;
     const result = await (await api('/organizations/' + organization.id + '/responses/' + item.doc, {
       method: 'POST', body: JSON.stringify({action, reason})
     })).json();

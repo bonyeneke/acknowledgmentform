@@ -1,6 +1,6 @@
 export const directoryId = (value) => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 export const localId = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,80}$/i.test(value);
-import {accessRoles,personal} from './public/roles.js';
+import {accessRoles,assigned,ordinary,permissions,rights} from './public/roles.js';
 const roles = new Set(Object.keys(accessRoles));
 const validText = (value, limit) => typeof value === 'string' && Boolean(value.trim()) && value.length <= limit;
 const validTime = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000;
@@ -21,12 +21,17 @@ export function accessFor(state, identity, ownerIdentity) {
   for (const organization of state.organizations) {
     if (organization.removed && !owner) continue;
     if (owner) {
-      memberships[organization.id] = {role: 'owner'};
+      const linked = organization.staff.find(p=>sameIdentity(p.entra,identity));
+      memberships[organization.id] = {role:'owner',roles:['owner'],grants:rights(['owner'],organization),staffId:linked?.id};
       continue;
     }
     if (organization.entraSettings?.tenantId?.toLowerCase() !== identity.tenantId) continue;
     const person = organization.staff.find((item) => item.entraVerified === true && sameIdentity(item.entra, identity));
-    if (person) memberships[organization.id] = {role: roles.has(person.accessRole) ? person.accessRole : 'staff', staffId: person.id};
+    if (person) {
+      const ids=assigned(person);
+      const protectedId=organization.staff.find(p=>sameIdentity(p.entra,ownerIdentity))?.id;
+      memberships[organization.id]={role:ids.includes('admin')?'admin':ids[0], roles:ids, grants:rights(ids,organization), staffId:person.id, ...(ids.includes("admin")?{protectedId}:{})};
+    }
   }
   return {owner, memberships};
 }
@@ -36,31 +41,28 @@ function viewDocument(document, canReadContent) {
   return {id, title, version, kind, series, archived, scroll, confirmation, ...(canReadContent ? {statement, filename} : {})};
 }
 
-export function projectState(state, access) {
+export function projectState(state, access, ownerIdentity) {
   return state.organizations.flatMap((organization) => {
     const grant = access.memberships[organization.id];
     if (!grant) return [];
     if (grant.role === 'owner' || grant.role === 'admin') return [organization];
-    if (grant.role === 'it' || grant.role === 'coordinator') {
-      const base = {id:organization.id,name:organization.name,docs:[],assignments:[],log:[],staff:[]};
-      if (grant.role === 'it') {
-        base.staff = organization.staff.filter(p => personal(p.accessRole || 'staff')).map(
-          ({id,name,email,accessRole,entra,entraVerified}) => ({id,name,email,accessRole,entra,entraVerified}));
-      } else {
-        const {interval,unit} = organization.notificationSettings || {interval:1,unit:'days'};
-        base.notificationSettings = {interval,unit};
-      }
-      return [base];
-    }
-    const own = personal(grant.role);
-    const assignments = organization.assignments.filter((item) => !own || item.staff === grant.staffId);
-    const docs = new Set(assignments.map((item) => item.doc));
-    return [{
-      id: organization.id, name: organization.name, log: [],
-      staff: organization.staff.filter((person) => !own || person.id === grant.staffId).map(({id, name, email}) => ({id, name, email})),
-      docs: organization.docs.filter((document) => !own || docs.has(document.id)).map((document) => viewDocument(document, own)),
-      assignments
-    }];
+    const has = name => grant.grants.includes(name);
+    const own = organization.assignments.filter(a=>a.staff===grant.staffId);
+    const ownDocs = new Set(own.map(a=>a.doc));
+    const assignments = has('reports') ? organization.assignments : own;
+    const staff = organization.staff.flatMap(p=>{
+      const {id,name,email,entra,entraVerified}=p;
+      if(has('directory') && ordinary(p) && !sameIdentity(p.entra,ownerIdentity)) return [{id,name,email,entra,entraVerified,roles:assigned(p)}];
+      if(has('reports') || (id===grant.staffId && (own.length || !grant.grants.length))) return [{id,name,email,restricted:true}];
+      return [];
+    });
+    const {interval,unit} = organization.notificationSettings || {interval:1,unit:'days'};
+    return [{id:organization.id,name:organization.name,log:[],staff,assignments,
+      customRoles:(organization.customRoles||[]).filter(r=>grant.roles.includes(r.id)),
+      ...(has('directory')?{entraSettings:organization.entraSettings}:{}),
+      ...(has('notify')?{notificationSettings:{interval,unit}}:{}),
+      docs:organization.docs.filter(d=>has('reports')||ownDocs.has(d.id)).map(d=>
+        has('publish')?d:viewDocument(d,ownDocs.has(d.id)))}];
   });
 }
 
@@ -78,11 +80,19 @@ export function validateOrganizations(organizations) {
   for (const organization of organizations) {
     requireValue(organization && localId(organization.id) && validText(organization.name, 120) &&
       ['staff', 'docs', 'assignments', 'log'].every((field) => Array.isArray(organization[field])), 'Invalid organization record.');
+    const custom=organization.customRoles ?? [];
+    requireValue(Array.isArray(custom) && custom.every(r=>r && localId(r.id) && r.id.startsWith('custom-') &&
+      validText(r.name,60) && Array.isArray(r.permissions) && r.permissions.length && r.permissions.every(v=>Object.hasOwn(permissions,v))), 'Invalid custom role.');
+    unique(custom,'custom role',r=>r.id);
+    const names = [...Object.values(accessRoles),'Application Owner',...custom.map(r=>r.name)].map(n=>n.trim().toLowerCase());
+    requireValue(new Set(names).size===names.length,'Choose a unique role name.');
     const entra = organization.entraSettings;
     if (entra) requireValue(directoryId(entra.tenantId) && directoryId(entra.groupId), 'Invalid Entra settings.');
     for (const person of organization.staff) {
       requireValue(person && localId(person.id) && validText(person.name, 200), 'Invalid staff record.');
       if (person.email) requireValue(typeof person.email === 'string' && person.email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(person.email), 'Invalid staff email.');
+      if (person.roles !== undefined) requireValue(Array.isArray(person.roles) && person.roles.length &&
+        person.roles.every(id=>roles.has(id)||custom.some(r=>r.id===id)), 'Invalid role assignment.');
       if (person.accessRole) requireValue(roles.has(person.accessRole), 'Invalid staff role.');
       if (person.entra) requireValue(directoryId(person.entra.tenantId) && directoryId(person.entra.objectId), 'Invalid staff Entra identity.');
     }
@@ -123,13 +133,55 @@ export function validateOrganizations(organizations) {
   return organizations;
 }
 
-export function mergeAdminChanges(existing, proposed, access) {
-  validateOrganizations(proposed);
+export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
+  requireValue(Array.isArray(proposed),'Expected organization records.');
   const before = new Map(existing.map((organization) => [organization.id, organization]));
   const merged = new Map(before);
-  for (const incoming of proposed) {
-    const previous = before.get(incoming.id);
-    requireValue(access.owner || access.memberships[incoming.id]?.role === 'admin', 'Organization access is required.');
+  for (let incoming of proposed) {
+    requireValue(incoming && Array.isArray(incoming.staff) && incoming.staff.every(p=>p && localId(p.id) && (!p.roles||Array.isArray(p.roles))), 'Invalid staff changes.');
+    const previous = before.get(incoming?.id);
+    const grant = access.memberships[incoming?.id];
+    const full = access.owner || grant?.role==='admin';
+    const has = name => grant?.grants?.includes(name);
+    requireValue(full || has('directory') || has('publish'),'Organization access is required.');
+    if (!full) {
+      const patch = {...previous};
+      if (has('directory')) {
+        const roster = new Map(previous.staff.map(p=>[p.id,p]));
+        for(const person of incoming.staff) {
+          const old = roster.get(person.id);
+          if(old && (!ordinary(old)||sameIdentity(old.entra,ownerIdentity))) {
+            requireValue(person.restricted && person.email===old.email && person.name===old.name,'Protected staff record.');
+            continue;
+          }
+          requireValue(ordinary(person) && !sameIdentity(person.entra,ownerIdentity),'Restricted staff changes.');
+          const {id,name,email,entra}=person;
+          roster.set(id,{...old,id,name,email,entra});
+        }
+        patch.staff=[...roster.values()];
+      }
+      if(has('publish')) {
+        patch.docs=incoming.docs;
+        patch.assignments=incoming.assignments;
+      }
+      if(has('directory')) {
+        patch.assignments=[...patch.assignments];
+        for(const person of patch.staff.filter(p=>!previous.staff.some(old=>old.id===p.id))) {
+          for(const doc of patch.docs) if(!doc.archived && !patch.assignments.some(a=>a.staff===person.id && a.doc===doc.id))
+            patch.assignments.push({staff:person.id,doc:doc.id,due:Date.now()+604800000});
+        }
+      }
+      incoming=patch;
+    }
+    validateOrganizations([incoming]);
+    if(!access.owner) {
+      requireValue(JSON.stringify(incoming.customRoles||[])===JSON.stringify(previous.customRoles||[]),'Only the owner can configure custom roles.');
+      for(const person of incoming.staff) {
+        const old=previous.staff.find(p=>p.id===person.id);
+        if(sameIdentity(old?.entra,ownerIdentity)||sameIdentity(person.entra,ownerIdentity))
+          requireValue(JSON.stringify(old)===JSON.stringify(person),'Owner identity is protected.');
+      }
+    }
     if (!access.owner) {
       requireValue(previous && incoming.name === previous.name && incoming.removed === previous.removed, 'Only the application owner can change organization availability or names.');
       const sameTenant = incoming.entraSettings?.tenantId?.toLowerCase() === previous.entraSettings?.tenantId?.toLowerCase();

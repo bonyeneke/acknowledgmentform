@@ -55,12 +55,15 @@ Use **npm ci**, **npm run build**, and **npm test** in the included source. The 
 
 ## Organization roles
 
-The application owner is configured through OWNER_TENANT_ID and OWNER_OBJECT_ID. Under Settings → Access rights, the owner or organization administrator assigns one role per person per organization. Enable sign-in separately after verifying the Entra identity.
+The server identifies the Application Owner using OWNER_TENANT_ID and OWNER_OBJECT_ID. Link the matching staff record in each relevant organization for personal responses. Ownership is never a checkbox. Every linked employee retains personal acknowledgment rights. Use My acknowledgments to switch from administration to personal tasks. An owner linking their own account should use the configured identity and verify sign-in for reminders.
 
-- Organization Administrator manages organization staff, permissions, content, reports, notifications and settings. Only the owner can manage organizations, change tenant IDs or import a migration backup.
-- IT Administrator can enable or disable existing linked Staff and Partner sign-ins. They cannot link new accounts, edit roles or read assignments.
-- Notification Coordinator can review email attempts and trigger due messages. They cannot edit settings or read response records.
-- Reports Viewer can view and export response reports, including decline reasons.
-- Partner and Staff can review their own assignments and respond.
+In Settings → Access rights, click the person's role and tick one or more additional roles. Clearing all selections restores Staff. Existing single-role records continue to work. Refresh after permission changes. The server checks current grants on each request.
 
-Only Partner and Staff have personal response access. Administrative and reporting roles do not inherit it. The demo previews permissions locally and is unsuitable for confidential data.
+- Organization Administrator manages organization staff, role assignments, documents, settings, reports and reminders. Only the owner manages organizations, tenant IDs, migrations and custom role definitions.
+- IT Administrator manages Staff and Partner records, imports work emails, edits Entra object IDs, approves sign-in and resends Microsoft sign-in links. They cannot change privileged accounts or roles. Configure the tenant first. New or changed links require approval under Sign-in access. Verify work email and identity before enabling. Invitations contain no credentials and use the configured mail gateway.
+- Acknowledgment Administrator publishes and archives documents, assigns items to staff, views and exports reports, and sends reminders.
+- Reports Viewer reads and exports reports including decline reasons.
+- Notification Coordinator reviews email attempts and sends due messages.
+- Partner and Staff only have personal response access unless given additional roles.
+
+Under Roles & permissions the owner can create, edit or delete organization-specific roles. Combine directory management, reports, publishing (includes reports) and notifications. Grants are additive. Unassign a role before deleting it. The demo previews roles locally using simulated mail and identities.

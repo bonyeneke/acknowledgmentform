@@ -1,4 +1,4 @@
-import {personal} from './public/roles.js';
+import {ordinary} from './public/roles.js';
 import {notifications} from './notifications.js';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -117,15 +117,15 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       if (!access.owner && !Object.keys(access.memberships).length) return send(response, 403, {error: 'Your Entra account is not linked and enabled for an organization.'});
 
       if (method === 'GET' && pathname === '/api/session') {
-        return send(response, 200, {revision, ...access, organizations: projectState(state, access)});
+        return send(response, 200, {revision, ...access, organizations: projectState(state, access, ownerIdentity)});
       }
       if (method === 'PUT' && pathname === '/api/admin/organizations') {
-        if (!access.owner && !Object.values(access.memberships).some(({role}) => role === 'admin')) {
+        if (!access.owner && !Object.values(access.memberships).some(g => g.grants.includes('directory') || g.grants.includes('publish'))) {
           return send(response, 403, {error: 'Organization admin access is required.'});
         }
         const input = await jsonBody(request);
         if (input.revision !== revision) throw new Conflict('Records changed since this page loaded. Reload before saving.');
-        const organizations = mergeAdminChanges(state.organizations, input.organizations, access);
+        const organizations = mergeAdminChanges(state.organizations, input.organizations, access, ownerIdentity);
         const old = new Set(state.organizations.flatMap((organization) => organization.docs.map((document) => fileKey(organization.id, document.id))));
         for (const organization of organizations) {
           for (const document of organization.docs) {
@@ -158,25 +158,37 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       const inbox = pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/notifications$/i);
       if (inbox && ['GET','POST'].includes(method)) {
         const id = inbox[1];
-        if (!['admin','owner','coordinator'].includes(access.memberships[id]?.role)) return send(response,403,{error:'Admin access required.'});
+        if (!access.memberships[id]?.grants.includes('notify')) return send(response,403,{error:'Admin access required.'});
         if (!mail) return send(response,503,{error:'Email service is disabled.'});
         const result = method === 'POST' ? await mail.run(id,true) : {};
         return send(response,200,{...result,log:await mail.history(id)});
       }
-      const route = pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/(files|responses|staff-access)\/([a-z0-9-]+)$/i);
+      const route = pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/(files|responses|staff-access|invite)\/([a-z0-9-]+)$/i);
       if (!route || !localId(route[1]) || !localId(route[3])) return send(response, 404, {error: 'Not found.'});
       const [, orgId, type, id] = route;
       const grant = access.memberships[orgId];
       if (!grant) return send(response, 404, {error: 'Organization not found.'});
       const organization = state.organizations.find((item) => item.id === orgId);
       const admin = grant.role === 'admin' || grant.role === 'owner';
+      const protectedAccount = person => person?.entra?.tenantId?.toLowerCase()===ownerIdentity.tenantId && person?.entra?.objectId?.toLowerCase()===ownerIdentity.objectId;
+      if (type==='invite' && method==='POST') {
+        const person=organization.staff.find(p=>p.id===id);
+        if (!grant.grants.includes('directory') || organization.removed || !person ||
+          (!admin && !ordinary(person)) || (!access.owner && protectedAccount(person))) return send(response,403,{error:'Invitation unavailable.'});
+        if(!mail) return send(response,503,{error:'Email service is disabled.'});
+        if(!person.entraVerified || !person.entra || person.entra.tenantId.toLowerCase()!==organization.entraSettings?.tenantId?.toLowerCase() ||
+          !person.email || /[,;<>]/.test(person.email)) throw new BadRequest('Verify sign-in and work email first.');
+        try { await mail.invite(person); } catch { return send(response,502,{error:'The mail gateway did not confirm acceptance.'}); }
+        return send(response,200,{accepted:true});
+      }
       if (type === 'staff-access' && method === 'PUT') {
-        if ((!admin && grant.role !== 'it') || organization.removed) return send(response, 403, {error: 'Organization admin access is required.'});
+        if ((!admin && !grant.grants.includes('directory')) || organization.removed) return send(response, 403, {error: 'Organization admin access is required.'});
         const data = await jsonBody(request, 4096);
         if (data.revision !== revision) throw new Conflict('Records changed since this page loaded. Reload before saving.');
         const staff = organization.staff.find((item) => item.id === id);
         if (!staff || typeof data.enabled !== 'boolean') throw new BadRequest('Select an existing staff member and sign-in status.');
-        if (!admin && (!personal(staff.accessRole || 'staff') || !staff.entra || staff.id === grant.staffId)) {
+        if (!access.owner && protectedAccount(staff)) return send(response,403,{error:'Protected owner account.'});
+        if (!admin && (!ordinary(staff) || !staff.entra || staff.id === grant.staffId)) {
           return send(response,403,{error:'IT access is limited to linked staff and partners.'});
         }
         if (data.enabled && (!staff.entra || staff.entra.tenantId.toLowerCase() !== organization.entraSettings?.tenantId?.toLowerCase())) {
@@ -186,7 +198,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         return send(response, 200, {revision: await storage.write(stateKey, encode(state), revision), verified: staff.entraVerified});
       }
       if (type === 'files') {
-        if (method === 'PUT' && admin && !organization.removed) {
+        if (method === 'PUT' && grant.grants.includes('publish') && !organization.removed) {
           if (organization.docs.some((item) => item.id === id)) throw new Conflict('Published file versions cannot be overwritten.');
           const bytes = await body(request, fileLimit);
           if (!bytes.length) throw new BadRequest('Choose a nonempty file.');
@@ -194,20 +206,21 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
           return send(response, 204);
         }
         if (method === 'GET' && organization.docs.some((item) => item.id === id) &&
-          (admin || (personal(grant.role) && organization.assignments.some((item) => item.doc === id && item.staff === grant.staffId)))) {
+          (grant.grants.includes('publish') || (grant.staffId && organization.assignments.some((item) => item.doc === id && item.staff === grant.staffId)))) {
           const file = await storage.read(fileKey(orgId, id));
           if (file) return send(response, 200, file.bytes, {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment'});
         }
         return send(response, 404, {error: 'Attachment not found.'});
       }
-      if (type === 'responses' && method === 'POST' && personal(grant.role)) {
+      if (type === 'responses' && method === 'POST' && grant.staffId) {
         const input = await jsonBody(request, 8192);
         const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
         let snapshot = {state, revision};
         for (let attempt = 0; attempt < 4; attempt += 1) {
           const currentGrant = accessFor(snapshot.state, identity, ownerIdentity).memberships[orgId];
-          if (!personal(currentGrant?.role)) return send(response, 403, {error: 'Staff access is required.'});
+          if (!currentGrant?.staffId) return send(response, 403, {error: 'Staff access is required.'});
           const currentOrg = snapshot.state.organizations.find((item) => item.id === orgId);
+          if (!currentOrg.assignments.some(a=>a.staff===currentGrant.staffId && a.doc===id)) return send(response,403,{error:"No personal assignment."});
           const record = recordResponse(currentOrg, currentGrant.staffId, id, input.action, reason, Date.now());
           if (!record) return send(response, 404, {error: 'No active assignment for this item.'});
           try {

@@ -5,7 +5,7 @@
 <title>Staff Acknowledgments</title>
 <link rel="stylesheet" href="styles.css">
 <body class="admin-mode">
-<header><div class="brand"><span aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z M14 3v5h5 M9 13l2 2 4-4"/></svg></span> Staff Acknowledgments</div><div id="adminToolbar"><div class="organization-bar actions" id="organizationBar"><label for="organization">Organization</label><select id="organization"></select></div></div><nav aria-label="Session"><form action="/auth/logout" method="post" class="session-form"><button type="submit">Sign out</button></form></nav></header>
+<header><div class="brand"><span aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z M14 3v5h5 M9 13l2 2 4-4"/></svg></span> Staff Acknowledgments</div><div id="adminToolbar"><div class="organization-bar actions" id="organizationBar"><label for="organization">Organization</label><select id="organization"></select></div></div><nav aria-label="Session"><button id="switchView" hidden>My acknowledgments</button><form action="/auth/logout" method="post" class="session-form"><button type="submit">Sign out</button></form></nav></header>
 <main>
   <div class="intro"><svg class="paper" viewBox="0 0 320 144" aria-hidden="true">
 <g fill="none" stroke="#d4c3ee"><circle cx="181" cy="76" r="68"/><circle cx="181" cy="76" r="88"/><circle cx="181" cy="76" r="110"/></g>
@@ -28,6 +28,7 @@
         <button type="button" aria-controls="adminOrganizations"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18 M5 21V3h10v18 M15 9h5v12 M9 7h2 M9 11h2 M9 15h2"/></svg></span>Organizations</button>
         <button type="button" aria-controls="adminNotifications"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3z M10 20q2 2 4 0"/></svg></span>Notifications</button>
         <button type="button" aria-controls="adminSettings"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h5m4 0h9M3 17h10m4 0h4 M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg></span>Settings</button>
+        <button type="button" aria-controls="adminRoles"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h5m4 0h9M3 17h10m4 0h4 M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg></span>Roles &amp; permissions</button>
       </nav>
     </aside>
     <div class="admin-content">
@@ -54,7 +55,7 @@
       <div id="organizationList"></div>
     </section>
     <section class="panel" id="staffRoster" hidden>
-      <div class="section-head"><h2 id="rosterTitle" tabindex="-1">Staff roster</h2><div class="actions"><button class="primary" id="importStaff">Import staff</button></div></div>
+      <div class="section-head"><h2 id="rosterTitle" tabindex="-1">Staff roster</h2><div class="actions"><button id="addStaff">Add staff</button><button class="primary" id="importStaff">Import staff</button></div></div>
       <div class="section-head staff-filters"><label>Search roster <input id="rosterSearch" type="search"></label></div>
       <div class="table-wrap"><table><thead><tr><th>Name</th><th>Work email</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="rosterRows"></tbody></table></div>
       <div class="section-head"><span id="rosterPageInfo" role="status"></span><div class="actions"><button id="rosterPrevious">Previous</button><button id="rosterNext">Next</button></div></div>
@@ -150,16 +151,21 @@
           <details id="roleGuide"><summary>What can each role do?</summary><dl>
             <dt>Application Owner</dt><dd>Manage all organizations, tenant links and migration. Configured on the server.</dd>
             <dt>Organization Administrator</dt><dd>Manage people, roles, documents, assignments and settings in this organization.</dd>
-            <dt>IT Administrator</dt><dd>Enable or disable sign-in for linked staff and partners only.</dd>
-            <dt>Notification Coordinator</dt><dd>Review delivery attempts and send due emails.</dd>
+            <dt>IT Administrator</dt><dd>Manage staff and partner profiles, imports, Entra links, sign-in and invitations.</dd>
+            <dt>Acknowledgment Administrator</dt><dd>Publish and archive items, assign policies, run reports and send reminders.</dd><dt>Notification Coordinator</dt><dd>Review delivery attempts and send due emails.</dd>
             <dt>Reports Viewer</dt><dd>View and export response reports.</dd>
-            <dt>Partner and Staff</dt><dd>Review and respond to personal assignments only.</dd>
+            <dt>Partner and Staff</dt><dd>Personal assignments are available alongside all other roles.</dd>
           </dl></details>
           <div class="section-head staff-filters"><label>Find staff by name or email <input type="search" id="accessSearch"></label></div>
           <div class="table-wrap"><table><thead><tr><th scope="col">Staff member</th><th scope="col">Role</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody id="accessRows"></tbody></table></div>
           <div class="section-head"><span id="accessPageInfo" role="status"></span><div class="actions"><button id="accessPrevious">Previous</button><button id="accessNext">Next</button></div></div>
         </section>
       </div>
+    </section>
+    <section id="adminRoles" hidden>
+      <div class="panel"><div class="section-head"><h2>Custom roles</h2><button class="primary" id="newRole">New role</button></div>
+      <p class="management-note">Roles apply to the selected organization. Assign them in Settings → Access rights. Changes affect everyone holding the role.</p>
+      <div id="roleList"></div></div>
     </section>
     <section id="adminAccess" hidden></section>
     <section class="panel" id="adminNotifications" hidden>
@@ -174,12 +180,22 @@
     <div class="panel"><div class="section-head"><h2>My acknowledgment items</h2></div><div id="cards"></div></div>
   </section>
 </main>
+<dialog id="roleDialog"><form id="roleForm">
+    <div class="section-head"><h2>Custom role</h2><button type="button" data-close="roleDialog">Close</button></div>
+    <label>Role name<input required maxlength="60" id="roleName"></label>
+    <fieldset id="permissionList"></fieldset><p id="roleError" role="alert"></p><button class="primary">Save role</button></form></dialog>
+<dialog id="grantDialog"><form id="grantForm">
+    <div class="section-head"><h2 id="grantTitle">Assign roles</h2><button type="button" data-close="grantDialog">Close</button></div>
+    <p>Everyone can respond to their own assignments. Select additional roles below.</p>
+    <fieldset id="grantList"></fieldset><button class="primary">Save roles</button></form></dialog>
 <dialog id="editStaffDialog" aria-labelledby="editStaffTitle">
   <form id="editStaffForm">
     <div class="section-head"><h2 id="editStaffTitle">Edit staff member</h2><button type="button" data-close="editStaffDialog">Close</button></div>
     <p id="editStaffOrganization"></p>
     <label>Name<input id="editStaffName" maxlength="120" required></label>
     <label>Work email<input id="editStaffEmail" type="email" maxlength="254" required></label>
+    <label>Microsoft Entra object ID (optional)<input id="linkObject" maxlength="36" spellcheck="false"></label>
+    <small>Use the directory configured for this organization. A new link requires separate sign-in approval.</small>
     <p id="editStaffError" role="status"></p><button class="primary" type="submit">Save staff member</button>
   </form>
 </dialog>
