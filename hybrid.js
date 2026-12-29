@@ -123,13 +123,16 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   }
   if(req.method!=='POST'||req.headers.origin!==origin||req.headers['x-acknowledgment-request']!=='1')return send(403,{error:'Open the sign-in page.'});
   const input=await body(req,4096);
+  const link=action==='otp'&&input.ticket?unseal(key,'email-login',input.ticket):null;
+  if(link){input.org=link.org;input.code=link.code}
   const email=String(input.email||'').trim().toLowerCase(),org=String(input.org||'').trim();
   const factor=action==='factor'||action==='enrol';
 
   const nope=()=>send(401,{error:'Sign-in failed. Check the organisation, method and credentials or request a new code.'});
   const wait=()=>send(429,{error:'Too many attempts. Please try again later.'});
-  const generic=()=>send(200,{message:'If the account is eligible, a code will arrive by email. It expires in 10 minutes.'});
+  const generic=()=>send(200,{message:input.delivery==='link'?'If eligible, you will receive a sign-in link valid for 10 minutes.':'If the account is eligible, a code will arrive by email. It expires in 10 minutes.'});
   if(!await limit('network/'+req.socket?.remoteAddress,150,minute))return wait();
+  if(action==='otp'&&input.ticket&&(!link||link.email!==email))return nope();
   if(action==='discover')return discover(email,input,send);
   let selected=org;
   if(!factor&&!org&&email){
@@ -146,8 +149,12 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
    const code=String(randomInt(10000000,100000000));
    rec.sent=clock();rec.challenge={purpose,value:mac(k+'/'+purpose+'/'+code),expires:clock()+10*minute,tries:0};
    await put(k,rec,rev);
-   try{await deliver({to:[email],subject:purpose==='reset'?'Staff Acknowledgments password setup or reset':'Staff Acknowledgments sign-in code',
-    text:'Your '+(purpose==='reset'?'password setup or reset':'sign-in')+' code is '+code+'. It expires in 10 minutes. Do not share it. If you did not request this, ignore this email.'})}
+   const byLink=purpose==='otp'&&input.delivery==='link';
+   const subject=byLink?'sign-in link':purpose==='reset'?'password setup or reset':'sign-in';
+   const text=byLink?'Open this link and confirm your work email to sign in.\n'+origin+'/signin.html#ticket='+seal(key,'email-login',{org:id.org,email,code,expires:rec.challenge.expires}):
+    'Your '+subject+' code is '+code+'.';
+   try{await deliver({to:[email],subject:'Staff Acknowledgments '+subject+(byLink||purpose==='reset'?'':' code'),
+    text:text+'\nIt expires in 10 minutes. Do not share it. If you did not request this, ignore this email.'})}
    catch{console.error('Authentication email was not confirmed.')}
    return generic()
   }

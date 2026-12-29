@@ -1,6 +1,8 @@
 import QR from './qr.js';
 const $=id=>document.getElementById(id),params=new URLSearchParams(location.search);
 let ticket;
+const emailTicket=new URLSearchParams(location.hash.slice(1)).get('ticket');
+if(emailTicket)history.replaceState(null,'',location.pathname+location.search);
 async function post(action,input){
  const res=await fetch('/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Acknowledgment-Request':'1'},body:JSON.stringify(input)});
  const r=await res.json();
@@ -84,16 +86,40 @@ if(params.has('factor')){
   $('title').textContent=title;$('intro').textContent=credentials().email;
   $('result').textContent='';
  }
+ const preference=$('preference');
+ if(invited)preference.value=params.get('method')==='otp'?'otp':'password';
+ preference.onchange=()=>{
+  $('continue').textContent=({link:'Send sign-in link',otp:'Send code'})[preference.value]||'Continue';
+ };
+ preference.onchange();
+ if(emailTicket){
+  $('title').textContent='Confirm your email';
+  $('intro').textContent='Enter the work email that received this sign-in link.';
+  $('methodLabel').hidden=$('microsoft').hidden=true;
+  $('continue').textContent='Sign in';
+  $('back').hidden=false;
+ }
  async function proceed(row){
   if(row.org)$('org').value=row.org;
   if(row.provider==='entra'){
    location.assign('/auth/login?tenant='+encodeURIComponent(row.tenant)+(params.has('verify')?'&verify=1':''));
    return;
   }
+  const wanted=preference.value;
+  if(wanted==='link'&&row.provider==='otp'){
+   const result=await post('code',{...credentials(),purpose:'otp',delivery:'link'});
+   step('sent','Check your inbox');
+   $('result').textContent=result.message;
+   return;
+  }
   step('login','Sign in');
   $('mode').value=row.provider==='otp'?'otp':'password';
   $('mode').parentElement.hidden=!manual;
   mode();
+  if(wanted!=='auto'&&(wanted==='password')!==(row.provider==='password')){
+   $('result').textContent='Use the assigned method shown here, or check your email address.';
+   return;
+  }
   if(row.provider==='otp'){
    $('result').textContent=(await post('code',{...credentials(),purpose:'otp'})).message;
    $('send').textContent='Resend email code';$('code').focus();
@@ -118,7 +144,11 @@ if(params.has('factor')){
   $('email').readOnly=true;
   run(async()=>{
    try{
-    if(manual||invited)await proceed({provider:invited?params.get('method'):'password'});
+    if(emailTicket){
+     await post('otp',{email:credentials().email,ticket:emailTicket});
+     location.replace('/');return;
+    }
+    if(manual||invited)await proceed({provider:invited?params.get('method'):['otp','link'].includes(preference.value)?'otp':'password'});
     else await discover();
    }finally{if(!$('start').hidden)$('email').readOnly=false}
   });

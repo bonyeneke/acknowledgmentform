@@ -7,7 +7,13 @@
 <form id="start">
 <label>Work email<input type="email" id="email" required maxlength="254" autocomplete="username" placeholder="you@company.com"></label>
 <label hidden id="manual">Organisation code<input id="org" maxlength="81" placeholder="From your invitation" autocomplete="organization"></label>
-<button class="primary">Continue</button></form>
+<label id="methodLabel">Sign-in method<select id="preference">
+<option value="auto">Choose automatically</option>
+<option value="password">Email and password</option>
+<option value="link">Email me a sign-in link</option>
+<option value="otp">Send me a one-time code</option>
+</select></label>
+<button id="continue" class="primary">Continue</button></form>
 <a id="microsoft" href="/auth/login" hidden>Sign in with Microsoft</a>
 
 <form id="verifyEmail" hidden><label>Eight-digit email code<input id="selection" required pattern="[0-9]{8}" inputmode="numeric" autocomplete="one-time-code"></label>

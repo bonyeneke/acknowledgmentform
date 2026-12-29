@@ -148,3 +148,22 @@ test('Owner discovery stays private and explicit staff access remains separate',
  assert.ok(user.cookie);
  assert.equal((await f.call('/api/session',null,user.cookie)).data.owner,false);
 });
+test('Sign-in links require the matching mailbox, expire and cannot be reused or requested for passwords',async t=>{
+ const f=await setup(t);
+ const request=person=>f.call('/auth/code',{...person,purpose:'otp',delivery:'link'});
+ await request(pw);
+ assert.equal(f.messages.length,0);
+ async function send(){
+  await request(otp);
+  return f.messages.at(-1).text.match(/#ticket=([\w-]+)/)[1];
+ }
+ const ticket=await send();
+ const redeem=(ticket,email=otp.email)=>f.call('/auth/otp',{ticket,email});
+ assert.equal((await redeem(ticket,pw.email)).status,401);
+ assert.ok((await redeem(ticket)).cookie);
+ assert.equal((await redeem(ticket)).status,401);
+ f.advance(61000);
+ const expired=await send();
+ f.advance(610000);
+ assert.equal((await redeem(expired)).status,401);
+});
