@@ -11,7 +11,13 @@ async function run(fn){
  $('result').textContent='Please wait…';
  const controls=Array.from(document.querySelectorAll('button'));
  controls.forEach(b=>b.disabled=true);
- try{await fn()}catch(e){$('result').textContent=e.message}
+ try{await fn()}catch(e){
+  $('result').textContent=e.message;
+  if(!params.has('manual')&&!params.has('factor')){
+   $('fallback').textContent='Sign in using organisation code';
+   $('links').hidden=false;
+  }
+ }
  finally{controls.forEach(b=>b.disabled=false)}
 }
 function mode(){
@@ -62,8 +68,8 @@ if(params.has('factor')){
  const invited=params.get('org')&&!manual;
  $('org').value=invited?params.get('org'):'';
  $('manual').hidden=!manual;$('org').required=manual;
- $('links').hidden=manual||!!invited;
- $('back').hidden=!$('links').hidden;
+ $('back').hidden=!manual&&!invited;
+ if(params.has('verify'))$('fallback').href='?manual=1&verify=1';
  $('microsoft').hidden=!options.entra||!!invited;
  if(params.has('verify'))$('microsoft').href='/auth/login?verify=1';
  if(manual||invited){
@@ -72,7 +78,9 @@ if(params.has('factor')){
  }
  function step(id,title){
   for(const name of ['start','verifyEmail','choices','login'])$(name).hidden=name!==id;
-  $('links').hidden=$('microsoft').hidden=true;$('back').hidden=false;
+  $('links').hidden=manual;
+  $('fallback').textContent='Use another organisation';
+  $('microsoft').hidden=true;$('back').hidden=false;
   $('title').textContent=title;$('intro').textContent=credentials().email;
   $('result').textContent='';
  }

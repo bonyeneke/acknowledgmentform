@@ -9,8 +9,7 @@
 <label hidden id="manual">Organisation code<input id="org" maxlength="81" placeholder="From your invitation" autocomplete="organization"></label>
 <button class="primary">Continue</button></form>
 <a id="microsoft" href="/auth/login" hidden>Sign in with Microsoft</a>
-<nav id="links"><a href="?manual=1" id="fallback">Sign in using organisation code</a>
-</nav>
+
 <form id="verifyEmail" hidden><label>Eight-digit email code<input id="selection" required pattern="[0-9]{8}" inputmode="numeric" autocomplete="one-time-code"></label>
 <button class="primary">Verify email</button><button type="button" id="resend">Resend code</button></form>
 <div id="choices" hidden></div>
@@ -19,7 +18,7 @@
 <div id="mail" hidden><button type="button" id="send">Send email code</button><label>Eight-digit email code<input id="code" inputmode="numeric" pattern="[0-9]{8}" autocomplete="one-time-code"></label></div>
 <label id="pwd">Password<input type="password" id="password" autocomplete="current-password" minlength="15" maxlength="256"></label>
 <small id="hint" hidden>Use 15 to 256 characters. Choose a unique password.</small>
-<button id="submit" class="primary">Sign in</button><button id="forgot" type="button">Set or reset password</button></form><nav><a id="back" hidden href="/signin.html">Back to sign in</a></nav></div>
+<button id="submit" class="primary">Sign in</button><button id="forgot" type="button">Set or reset password</button></form><nav id="links" hidden><a href="?manual=1" id="fallback">Use another organisation</a></nav><nav><a id="back" hidden href="/signin.html">Back to sign in</a></nav></div>
 <form id="factor" hidden><div id="setup" hidden><p>Scan with an authenticator app or enter this setup key manually. Keep it private.</p><canvas id="qr"></canvas><code id="secret"></code><p>Save this one-time recovery key in your password manager before continuing. Use it if you lose your authenticator.</p><code id="backup"></code></div>
 <label>Authenticator code or recovery key<input id="totp" autocomplete="one-time-code" pattern="[0-9]{6}|[0-9a-f]{32}" required></label>
 <button class="primary">Verify and continue</button></form>
