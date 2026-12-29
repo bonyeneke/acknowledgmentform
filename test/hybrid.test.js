@@ -111,3 +111,27 @@ test('Sign-in page loads, organisation policy blocks local accounts and logout i
  assert.equal((await f.call('/auth/logout',{},r.cookie)).status,303);
  assert.equal((await f.call('/api/session',null,r.cookie)).status,401);
 });
+test('Email-first discovery routes active accounts without disclosing firm names',async t=>{
+ const f=await setup(t);
+ const discover=email=>f.call('/auth/discover',{email});
+ for(const email of ['owner@example.org','none@example.org',pw.email])assert.deepEqual((await discover(email)).data,{provider:'password'});
+ const email=otp.email.toUpperCase();
+ assert.deepEqual((await discover(email)).data,{provider:'otp'});
+ const code=await f.code({email},'otp');
+ assert.ok((await f.call('/auth/otp',{email,code})).cookie);
+ f.o.staff[1].disabled=true;await f.save();
+ assert.deepEqual((await discover(email)).data,{provider:'password'});
+});
+test('Shared mailbox requires single-use verification before showing organisations',async t=>{
+ const f=await setup(t),email=pw.email;
+ const other={...f.o,id:'second',name:'Second'};
+ const row=await f.storage.read('state.json');
+ await f.storage.write('state.json',Buffer.from(JSON.stringify({organizations:[f.o,other]})),row.revision);
+ const discover=code=>f.call('/auth/discover',{email,code});
+ assert.deepEqual((await discover()).data,{verify:true});
+ assert.equal((await discover('00000000')).status,401);
+ assert.equal((await f.call('/auth/password',{email,password})).status,401);
+ const code=f.messages[0].text.match(/code is (\d{8})/)[1];
+ assert.deepEqual((await discover(code)).data.choices.map(x=>x.name),['Firm','Second']);
+ assert.equal((await discover(code)).status,401);
+});

@@ -70,6 +70,41 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
  async function passwordHash(password,salt){
   return derive(password,salt,64,{N:131072,r:8,p:1,maxmem:192*1024*1024});
  }
+ async function matches(email){
+  const rows=[];
+  for(const o of (await state()).organizations||[]){
+   const p=o.staff.find(p=>enabled(p,o)&&p.email?.trim().toLowerCase()===email&&(local(p)||entra));
+   if(p)rows.push({org:o.id,name:o.name,provider:method(p),...(local(p)?{}:{tenant:o.entraSettings.tenantId.toLowerCase()})});
+  }
+  return rows;
+ }
+ async function discover(email,input,send){
+  if(email.length>254||!/^\S+@\S+\.\S+$/.test(email))return send(400,{error:'Enter a valid work email.'});
+  const rows=await matches(email);
+  if(rows.length<2){
+   const row=rows[0];
+   // Do not return a firm name or local identifier before mailbox verification.
+   return send(200,{provider:row?.provider||'password',tenant:row?.tenant});
+  }
+  const k='selection/'+mac(email),{rec,rev}=await load(k);
+  if(input.code!==undefined){
+   if(!rec.value||rec.expires<=clock()||rec.tries>=5||!same(Buffer.from(rec.value),Buffer.from(mac(k+'/'+String(input.code).trim())))){
+    if(rec.value&&rec.tries<5)await put(k,{...rec,tries:rec.tries+1},rev);
+    return send(401,{error:'Invalid or expired verification code. Try again or request a new code.'});
+   }
+   await put(k,{sent:rec.sent},rev);
+   return send(200,{choices:rows});
+  }
+  if(!deliver)return send(503,{error:'Use your invitation or sign in using an organisation code.'});
+  if(!rec.sent||clock()-rec.sent>=minute){
+   if(!await limit('selection-mail/'+k,5,15*minute))return send(429,{error:'Please try again later.'});
+   const code=String(randomInt(10000000,100000000));
+   await put(k,{sent:clock(),expires:clock()+10*minute,tries:0,value:mac(k+'/'+code)},rev);
+   try{await deliver({to:[email],subject:'Verify your work email',text:'Your organisation selection code is '+code+'. It expires in 10 minutes. Do not share it.'})}
+   catch{console.error('Selection email was not confirmed.')}
+  }
+  return send(200,{verify:true});
+ }
  let busy=0;
  async function route(req,res,url,body,send){
   const action=url.pathname.slice('/auth/'.length);
@@ -80,7 +115,7 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
    }
    return redirect(res,'/',[setCookie(sessionCookie,'',0),setCookie('__Host-ack-login','',0)]);
   }
-  if(!['code','password','reset','otp','factor','enrol'].includes(action)){
+  if(!['discover','code','password','reset','otp','factor','enrol'].includes(action)){
    if(entra)return entra.route(req,res,url);
    return send(404,{error:'Microsoft sign-in is not configured.'});
   }
@@ -88,11 +123,18 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   const input=await body(req,4096);
   const email=String(input.email||'').trim().toLowerCase(),org=String(input.org||'').trim();
   const factor=action==='factor'||action==='enrol';
-  const id=factor?await identify(req):await find(org,email);
+
   const nope=()=>send(401,{error:'Sign-in failed. Check the organisation, method and credentials or request a new code.'});
   const wait=()=>send(429,{error:'Too many attempts. Please try again later.'});
   const generic=()=>send(200,{message:'If the account is eligible, a code will arrive by email. It expires in 10 minutes.'});
   if(!await limit('network/'+req.socket?.remoteAddress,150,minute))return wait();
+  if(action==='discover')return discover(email,input,send);
+  let selected=org;
+  if(!factor&&!org&&email){
+   const rows=await matches(email);
+   if(rows.length===1)selected=rows[0].org;
+  }
+  const id=factor?await identify(req):selected?await find(selected,email):null;
   if(!id)return action==='code'?generic():nope();
   const k=path(id),{rec,rev}=await load(k);
   if(action==='code'){

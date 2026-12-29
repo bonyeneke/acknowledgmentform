@@ -28,7 +28,7 @@ const credentials=()=>({org:$('org').value.trim(),email:$('email').value.trim()}
 $('mode').onchange=mode;
 $('forgot').onclick=()=>{$('mode').value='reset';mode()};
 $('send').onclick=()=>run(async()=>{
- if(!$('org').reportValidity()||!$('email').reportValidity()){$('result').textContent='Enter the organisation code and email.';return}
+ if(!$('email').reportValidity()){$('result').textContent='Enter your work email.';return}
  $('result').textContent=(await post('code',{...credentials(),purpose:$('mode').value})).message;
  $('code').focus();
 });
@@ -57,9 +57,66 @@ if(params.has('factor')){
   for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(q.isDark(i,j))ctx.fillRect((j+4)*5,(i+4)*5,5,5);
  });
 }else{
- $('org').value=params.get('org')||'';
- $('mode').value=params.get('method')==='otp'?'otp':'password';mode();
- if(params.has('verify')){$('title').textContent='Sign in again';$('intro').textContent='Use the same work account, then reopen your acknowledgement.'}
  const options=await (await fetch('/auth/options')).json();
- $('microsoft').hidden=!options.entra;
+ const owner=params.has('owner')||params.get('org')==='@owner';
+ const manual=params.has('manual')&&!owner;
+ const invited=params.get('org')&&!owner&&!manual;
+ $('org').value=owner?'@owner':invited?params.get('org'):'';
+ $('manual').hidden=!manual;$('org').required=manual;
+ $('links').hidden=owner||manual||!!invited;
+ $('owner').hidden=!options.localOwner;
+ $('back').hidden=!$('links').hidden;
+ $('microsoft').hidden=!options.entra||owner||!!invited;
+ if(params.has('verify'))$('microsoft').href='/auth/login?verify=1';
+ if(owner||manual||invited){
+  $('title').textContent=owner?'Platform owner sign-in':invited?'Sign in to your organisation':'Use organisation code';
+  $('intro').textContent=owner?'Use your configured owner email.':invited?'Enter the email from your invitation.':'Enter your work email and the code from your invitation.';
+ }
+ function step(id,title){
+  for(const name of ['start','verifyEmail','choices','login'])$(name).hidden=name!==id;
+  $('links').hidden=$('microsoft').hidden=true;$('back').hidden=false;
+  $('title').textContent=title;$('intro').textContent=credentials().email;
+  $('result').textContent='';
+ }
+ async function proceed(row){
+  if(row.org)$('org').value=row.org;
+  if(row.provider==='entra'){
+   location.assign('/auth/login?tenant='+encodeURIComponent(row.tenant)+(params.has('verify')?'&verify=1':''));
+   return;
+  }
+  step('login',owner?'Platform owner sign-in':'Sign in');
+  $('mode').value=row.provider==='otp'?'otp':'password';
+  $('mode').parentElement.hidden=!manual;
+  mode();
+  if(row.provider==='otp'){
+   $('result').textContent=(await post('code',{...credentials(),purpose:'otp'})).message;
+   $('send').textContent='Resend email code';$('code').focus();
+  }else $('password').focus();
+ }
+ async function discover(code){
+  const r=await post('discover',{email:credentials().email,code});
+  if(r.verify){
+   step('verifyEmail','Verify your email');
+   $('result').textContent='Check your inbox for an eight-digit code. Allow a minute before requesting another.';
+   $('selection').focus();return;
+  }
+  if(!r.choices)return proceed(r);
+  step('choices','Choose your organisation');
+  for(const row of r.choices){
+   const button=document.createElement('button');button.textContent=row.name;
+   button.onclick=()=>run(()=>proceed(row));$('choices').append(button);
+  }
+ }
+ $('start').onsubmit=e=>{
+  e.preventDefault();
+  $('email').readOnly=true;
+  run(async()=>{
+   try{
+    if(owner||manual||invited)await proceed({provider:invited?params.get('method'):'password'});
+    else await discover();
+   }finally{if(!$('start').hidden)$('email').readOnly=false}
+  });
+ };
+ $('verifyEmail').onsubmit=e=>{e.preventDefault();run(()=>discover($('selection').value))};
+ $('resend').onclick=()=>run(()=>discover());
 }
