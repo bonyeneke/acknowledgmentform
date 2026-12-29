@@ -58,19 +58,17 @@ if(params.has('factor')){
  });
 }else{
  const options=await (await fetch('/auth/options')).json();
- const owner=params.has('owner')||params.get('org')==='@owner';
- const manual=params.has('manual')&&!owner;
- const invited=params.get('org')&&!owner&&!manual;
- $('org').value=owner?'@owner':invited?params.get('org'):'';
+ const manual=params.has('manual');
+ const invited=params.get('org')&&!manual;
+ $('org').value=invited?params.get('org'):'';
  $('manual').hidden=!manual;$('org').required=manual;
- $('links').hidden=owner||manual||!!invited;
- $('owner').hidden=!options.localOwner;
+ $('links').hidden=manual||!!invited;
  $('back').hidden=!$('links').hidden;
- $('microsoft').hidden=!options.entra||owner||!!invited;
+ $('microsoft').hidden=!options.entra||!!invited;
  if(params.has('verify'))$('microsoft').href='/auth/login?verify=1';
- if(owner||manual||invited){
-  $('title').textContent=owner?'Platform owner sign-in':invited?'Sign in to your organisation':'Use organisation code';
-  $('intro').textContent=owner?'Use your configured owner email.':invited?'Enter the email from your invitation.':'Enter your work email and the code from your invitation.';
+ if(manual||invited){
+  $('title').textContent=invited?'Sign in to your organisation':'Use organisation code';
+  $('intro').textContent=invited?'Enter the email from your invitation.':'Enter your work email and the code from your invitation.';
  }
  function step(id,title){
   for(const name of ['start','verifyEmail','choices','login'])$(name).hidden=name!==id;
@@ -84,7 +82,7 @@ if(params.has('factor')){
    location.assign('/auth/login?tenant='+encodeURIComponent(row.tenant)+(params.has('verify')?'&verify=1':''));
    return;
   }
-  step('login',owner?'Platform owner sign-in':'Sign in');
+  step('login','Sign in');
   $('mode').value=row.provider==='otp'?'otp':'password';
   $('mode').parentElement.hidden=!manual;
   mode();
@@ -112,7 +110,7 @@ if(params.has('factor')){
   $('email').readOnly=true;
   run(async()=>{
    try{
-    if(owner||manual||invited)await proceed({provider:invited?params.get('method'):'password'});
+    if(manual||invited)await proceed({provider:invited?params.get('method'):'password'});
     else await discover();
    }finally{if(!$('start').hidden)$('email').readOnly=false}
   });

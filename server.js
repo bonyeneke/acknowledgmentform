@@ -111,7 +111,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         return send(response,303,undefined,{Location:'/auth/login?tenant='+encodeURIComponent(tenant)});
       }
       if (method === 'GET' && pathname === '/health') return send(response, 200, {status: 'up'});
-      if(pathname==='/auth/options')return send(response,200,{localOwner:ownerIdentity?.tenantId==="local-owner",entra:security?.hasEntra??true});
+      if(pathname==='/auth/options')return send(response,200,{entra:security?.hasEntra??true});
       if(pathname.startsWith('/auth/')&&security)return await security.route(request,response,url,jsonBody,(...args)=>send(response,...args));
       if (pathname.startsWith('/auth/') && authRoute) return await authRoute(request, response, url);
       if (method === 'GET' && (pathname === '/' || pathname==='/signin.html' || publicAsset.test(pathname))) {

@@ -71,6 +71,8 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   return derive(password,salt,64,{N:131072,r:8,p:1,maxmem:192*1024*1024});
  }
  async function matches(email){
+  // Explicit staff invitations bypass discovery. Keep the owner route server-side.
+  if(ownerMail&&email===ownerMail)return [{org:'@owner',provider:'password'}];
   const rows=[];
   for(const o of (await state()).organizations||[]){
    const p=o.staff.find(p=>enabled(p,o)&&p.email?.trim().toLowerCase()===email&&(local(p)||entra));

@@ -72,7 +72,7 @@ test('OTP expiry and rate limits',async t=>{
 });
 test('Standalone owner requires authenticator enrolment and rejects reused factor',async t=>{
  const f=await setup(t),{call,code}=f;
- const owner={org:'@owner',email:'owner@example.org'};
+ const owner={email:' Owner@Example.org '};
  const token=await code(owner,'reset');
  await call('/auth/reset',{...owner,password,code:token});
  const user=await call('/auth/password',{...owner,password});
@@ -134,4 +134,17 @@ test('Shared mailbox requires single-use verification before showing organisatio
  const code=f.messages[0].text.match(/code is (\d{8})/)[1];
  assert.deepEqual((await discover(code)).data.choices.map(x=>x.name),['Firm','Second']);
  assert.equal((await discover(code)).status,401);
+});
+test('Owner discovery stays private and explicit staff access remains separate',async t=>{
+ const f=await setup(t),email='owner@example.org';
+ f.o.staff[1].email=email;await f.save();
+ assert.doesNotMatch((await f.call('/signin.html')).data,/platform owner|owner=1/i);
+ assert.deepEqual((await f.call('/auth/options')).data,{entra:false});
+ assert.deepEqual((await f.call('/auth/discover',{email})).data,{provider:'password'});
+ await f.code({email},'reset');
+ const code=await f.code({org:'firm',email},'otp');
+ assert.equal((await f.call('/auth/otp',{email,code})).status,401);
+ const user=await f.call('/auth/otp',{org:'firm',email,code});
+ assert.ok(user.cookie);
+ assert.equal((await f.call('/api/session',null,user.cookie)).data.owner,false);
 });
