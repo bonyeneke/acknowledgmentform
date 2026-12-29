@@ -64,3 +64,44 @@ test('gateway requires a positive receipt',async t=>{
   mock.mock.mockImplementation(async()=>Response.json({success:true,messageId:'abc'}));
   assert.equal(await gateway({}),'abc');
 });
+import {recordResponse,projectState} from '../records.js';
+import {matches,outstanding} from '../public/schedule.js';
+test('Department selection, receipts, assessment and fresh declaration',()=>{
+ const doc={id:'x',department:'Audit',level:1,answer:'True'}, a={doc:'x',staff:'a'};
+ const org={docs:[doc],assignments:[a],staff:[{id:'a',department:'audit'}],id:'one'};
+ assert.equal(matches(org.staff[0],doc),true);
+ assert.equal(matches({department:'Risk'},doc),false);
+ assert.equal(matches({},doc),false);
+ recordResponse(org,'a','x','acknowledge','',eight);
+ assert.equal(outstanding(a,doc),false);
+ doc.level=3;
+ assert.equal(outstanding(a,doc),true);
+ assert.throws(()=>recordResponse(org,'a','x','agree','',eight,{answer:'False'}),/Incorrect/);
+ const view=projectState({organizations:[org]},{memberships:{one:{staffId:'a',grants:[],roles:[]}}},{});
+ assert.equal(view[0].docs[0].answer,undefined);
+ doc.level=4;
+ const answer={answer:'True',declared:true};
+ assert.throws(()=>recordResponse(org,'a','x','agree','',eight,answer,eight-300000),/sign in/);
+ assert.throws(()=>recordResponse(org,'a','x','agree','',eight,{answer:'True'},eight),/sign in/);
+ recordResponse(org,'a','x','agree','',eight,answer,eight);
+ assert.equal(outstanding(a,doc),false);
+});
+test('Day 5 and 10 escalation, no repeats, paused and completed staff',async t=>{
+ const f=await fixture(t),[p]=f.org.staff;
+ Object.assign(p,{manager:'m',officer:'o'});
+ for(const id of ['m','o'])f.org.staff.push({...p,id,name:id,roles:id==='o'?['compliance']:['staff'],email:id+'@example.org'});
+ f.org.docs[0].level=1;
+ f.org.assignments[0].assignedAt=eight;
+ await f.save();
+ const alerts=()=>f.messages.filter(m=>m.subject.startsWith('Escalation')).map(m=>m.to[0]);
+ f.now+=4*day;await f.mail.tick();assert.deepEqual(alerts(),[]);
+ f.now+=day;await f.mail.tick();await f.make().tick();assert.deepEqual(alerts(),['m@example.org']);
+ p.pauseUntil='2027-01-31';await f.save();f.now+=5*day;await f.mail.tick();assert.equal(alerts().length,1);
+ delete p.pauseUntil;await f.save();await f.mail.tick();await f.make().tick();assert.deepEqual(alerts(),['m@example.org','o@example.org']);
+ f.org.assignments[0].acknowledgedAt=f.now;p.manager='o';await f.save();await f.mail.tick();assert.equal(alerts().length,2);
+});
+test('Weekend and holiday suppression uses Lagos calendar',()=>{
+ assert.equal(due(eight+2*day,0,{weekdays:true}),false);
+ assert.equal(due(eight,0,{holidays:['2026-12-24']}),false);
+ assert.equal(due(eight,0,{weekdays:true}),true);
+});

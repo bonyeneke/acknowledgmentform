@@ -22,9 +22,10 @@
       <nav class="admin-nav" aria-label="Admin sections">
         <button type="button" aria-controls="adminOverview" aria-current="page"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg></span>Overview</button>
         <button type="button" aria-controls="adminItems"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z M14 3v5h5 M9 13l2 2 4-4"/></svg></span>Acknowledgments</button>
-        <button type="button" aria-controls="staffRoster"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20v-1a7 5 0 0 1 14 0v1 M17 5q6 3 0 6 M19 15q3 1 2 5"/></svg></span>Staff</button>
+        <button type="button" aria-controls="invites"><span class="nav-icon" aria-hidden="true">✉</span>Invitations</button><button type="button" aria-controls="staffRoster"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20v-1a7 5 0 0 1 14 0v1 M17 5q6 3 0 6 M19 15q3 1 2 5"/></svg></span>Staff</button>
         <button hidden type="button" aria-controls="adminAccess"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20v-1a7 5 0 0 1 14 0v1 M17 5q6 3 0 6 M19 15q3 1 2 5"/></svg></span>Sign-in access</button>
-        <button type="button" aria-controls="adminReports"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18 M8 16v-5 M13 16V5 M18 16V8"/></svg></span>Reports</button>
+        <button type="button" aria-controls="centre"><span class="nav-icon" aria-hidden="true">✓</span>Compliance centre</button>
+        <button type="button" aria-controls="evidence"><span aria-hidden="true" class="nav-icon">▤</span>Audit evidence</button><button type="button" aria-controls="adminReports"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18 M8 16v-5 M13 16V5 M18 16V8"/></svg></span>Reports</button>
         <button type="button" aria-controls="adminOrganizations"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18 M5 21V3h10v18 M15 9h5v12 M9 7h2 M9 11h2 M9 15h2"/></svg></span>Organizations</button>
         <button type="button" aria-controls="adminNotifications"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3z M10 20q2 2 4 0"/></svg></span>Notifications</button>
         <button type="button" aria-controls="adminSettings"><span class="nav-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h5m4 0h9M3 17h10m4 0h4 M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg></span>Settings</button>
@@ -32,6 +33,7 @@
       </nav>
     </aside>
     <div class="admin-content">
+    <section class="panel" id="centre" hidden><h2>Compliance centre</h2><h3>Staff activation</h3><div id="ivSummary"></div><h3>Assignment status</h3><p>Active assignments by response status. Select a total or department to see the staff involved.</p><div id="ccCounts"></div><h3>Department completion</h3><div id="ccBars"></div><p id="ccGaps"></p><div class="section-head"><h3 id="ccTitle"></h3><button id="ccExport">Export evidence · JSON</button></div><div style="overflow:auto"><table><thead><tr><th>Staff</th><th>Item</th><th>Due</th><th>Manager / Officer</th><th>Response</th></tr></thead><tbody id="ccRows"></tbody></table></div></section>
     <section id="adminOverview" class="panel">
       <div class="section-head"><h2>Active assignments</h2><button class="primary" id="quickCreate"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>New acknowledgment</button></div>
       <div class="metrics" id="metrics"></div>
@@ -54,13 +56,66 @@
       <p class="management-note">Removing an organization hides it from the switcher and preserves its records. Restore it here at any time.</p>
       <div id="organizationList"></div>
     </section>
-    <section class="panel" id="staffRoster" hidden>
+    <section class="panel" id="invites" hidden>
+<div class="section-head"><h2>Invitations &amp; activation</h2><button id="ivRefresh">Refresh</button></div>
+<p id="ivInfo"></p><p id="ivMessage" role="status"></p>
+<div id="ivStats"></div>
+<details id="ivConfig"><summary>Invitation settings</summary>
+<form id="ivForm">
+<label class="check"><input id="ivAuto" type="checkbox">Automatically invite newly enabled staff, including verified Entra imports</label>
+<label class="check"><input id="ivRemind" type="checkbox">Remind on days 1 and 3</label>
+<label class="check"><input id="ivEsc" type="checkbox">Notify line manager on day 5 and compliance officer on day 7</label>
+<div class="actions"><label>Link validity in days<input id="ivExpiry" type="number" min="1" max="30" required></label>
+<label>Emails per minute<input id="ivRate" type="number" min="1" max="60" required></label>
+<button class="primary">Save settings</button></div></form></details>
+<div class="actions"><label>Department<select id="ivDept"></select></label><label>Staff group<select id="ivGroup">
+<option>All active staff</option><option>Not invited</option><option>Never signed in</option><option>No recorded click</option><option>Link opened</option><option>Failed</option><option>Queued</option><option>Activated</option><option>Outstanding</option></select></label>
+<button id="ivAll">Select eligible</button><button id="ivPreview" class="primary">Preview invitations</button></div>
+<p id="ivCount"></p>
+<div style="overflow:auto"><table><thead><tr><th>Select</th><th>Employee</th><th>Status</th><th>Invitation history</th><th>First / last sign-in</th><th>Actions</th></tr></thead><tbody id="ivRows"></tbody></table></div>
+</section>
+<dialog id="ivDialog"><div class="section-head"><h2 id="ivTitle"></h2><button id="ivCancel">Close</button></div><p>Each recipient gets a separate email. People who have already activated, are disabled or already queued are excluded.</p><ol id="ivList"></ol><button class="primary" id="ivSend">Queue invitations</button></dialog>
+<section class="panel" id="staffRoster" hidden>
       <div class="section-head"><h2 id="rosterTitle" tabindex="-1">Staff roster</h2><div class="actions"><button id="addStaff">Add staff</button><button class="primary" id="importStaff">Import staff</button></div></div>
       <div class="section-head staff-filters"><label>Search roster <input id="rosterSearch" type="search"></label></div>
       <div class="table-wrap"><table><thead><tr><th>Name</th><th>Work email</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="rosterRows"></tbody></table></div>
       <div class="section-head"><span id="rosterPageInfo" role="status"></span><div class="actions"><button id="rosterPrevious">Previous</button><button id="rosterNext">Next</button></div></div>
     </section>
-    <section class="panel" id="adminReports" hidden>
+    <section id="evidence" class="panel" hidden>
+<div class="section-head"><h2>Audit evidence</h2><button id="evRefresh">Refresh records</button></div>
+<p id="evNote" role="status"></p>
+<div id="evBody" hidden>
+<div id="evStats"></div>
+<div class="evGrid" id="evFilters">
+<label>Department<select id="evDept"></select></label>
+<label>Policy and version<select id="evDoc"></select></label>
+<label>Employee<select id="evPerson"></select></label>
+<label>Response<select id="evStatus"><option value="">All responses</option><option>Complete</option><option>Pending</option><option>Overdue</option><option>Exception</option></select></label>
+<label>Assigned from (UTC)<input type="date" id="evStart"></label>
+<label>Assigned through (UTC)<input type="date" id="evEnd"></label>
+</div>
+<p id="evLimits"></p>
+<div id="evDownload">
+<div class="actions"><label>Format<select id="evFormat"><option value="zip">Full evidence pack · ZIP</option><option value="pdf">Executive summary · PDF</option><option value="xlsx">Registers · Excel</option><option value="csv">Responses · CSV</option></select></label><button class="primary" id="evBuild">Generate evidence</button></div>
+<div class="actions"><label class="check"><input type="checkbox" id="evOriginal" checked>Original documents</label><label class="check"><input type="checkbox" id="evCert" checked>Certificates</label><label class="check"><input type="checkbox" id="evPrivate">Restricted exception details</label></div>
+<p>ZIP includes version history, registers and a SHA-256 manifest. Only unfiltered administrator packs include the organisation-wide event log. Approval and closure evidence is limited to captured records.</p>
+</div>
+<details open><summary>Assignment register</summary>
+<div style="overflow:auto"><table><thead><tr><th>Employee</th><th>Policy</th><th>Assigned</th><th>Response</th><th>Certificate reference</th></tr></thead><tbody id="evRows"></tbody></table></div></details>
+<details><summary>Verify a certificate</summary><p>Scan the QR code with your phone or enter its reference. Compare the matching record with the certificate.</p><div class="actions"><input id="evCode" placeholder="ACK-…" aria-label="Certificate reference"><button id="evVerify">Check reference</button></div><p id="evResult" role="status"></p></details>
+<div id="evAdmin">
+<details><summary>Previous packs and retention</summary><p>Administrator ZIP exports are archived. Retention applies to future packs only. Source records are unaffected.</p><div class="actions"><label>Keep packs for days<input id="evDays" type="number" min="1" max="3650"></label><button id="evSave">Save retention</button></div><div id="evPacks"></div></details>
+<details><summary>Temporary auditor access</summary><p>Grant read-only evidence access to an existing employee. Other permissions remain in effect. Use a staff-only account for a restricted auditor.</p>
+<form id="evForm"><div class="evGrid">
+<label>Account<select id="evUser" required></select></label>
+<label>Expires at local time<input type="datetime-local" required id="evUntil"></label>
+<label>Department<select id="evScopeDept"></select></label>
+<label>Policy and version<select id="evScopeDoc"></select></label></div>
+<div class="actions"><label class="check"><input type="checkbox" id="evAllow">Allow downloads</label><label class="check"><input type="checkbox" id="evDetails">Include restricted details in exports</label><button class="primary">Grant access</button></div></form>
+<div id="evGrants"></div></details>
+<details><summary>Recent audit events</summary><p id="evChain"></p><ol id="evTrail"></ol></details>
+</div></div></section>
+<section class="panel" id="adminReports" hidden>
       <div class="section-head"><h2>Acknowledgment reports</h2></div>
       <div class="section-head report-filters">
         <div class="actions staff-filters report-controls">
@@ -110,6 +165,12 @@
     <section id="adminSettings" class="settings-page" hidden aria-labelledby="settingsHeading">
       <div class="section-head settings-heading"><div><h2 id="settingsHeading" tabindex="-1">Settings</h2><p id="settingsContext"></p></div></div>
       <div class="settings-grid" id="settingsGrid">
+      <section class="panel" id="signPanel"><h3>Authentication</h3><p id="signOrg"></p><p>Choose which sign-in methods are available to staff. Assign one method per employee in Staff roster.</p>
+      <form id="signPolicy"><label class="check"><input type="checkbox" value="entra">Microsoft Entra SSO</label>
+      <label class="check"><input type="checkbox" value="password">Email and password</label>
+      <label class="check"><input type="checkbox" value="otp">Email one-time code</label>
+      <p>Administrators and other privileged users also need an authenticator app. The application owner keeps a separate recovery sign-in.</p>
+      <button class="primary">Save sign-in policy</button><p role="status" id="policyInfo"></p></form></section>
         <section class="panel" aria-labelledby="entraTitle">
   <form id="entraSettingsForm">
     <h3 id="entraTitle">Microsoft Entra</h3>
@@ -142,6 +203,7 @@
       <p id="recipientCount" role="status"></p>
     </fieldset>
     <div class="actions reminder-controls"><label>Remind every<input type="number" id="reminderInterval" min="1" step="1" required></label><label>Unit<select id="reminderUnit"><option value="days">Days</option><option value="hours">Hours</option></select></label></div>
+    <label class="check"><input type="checkbox" id="weekdays">Skip weekends for reminders and escalations</label><label>Holidays to skip (WAT)<input id="holidays" placeholder="2027-01-01, 2027-12-25" maxlength="1500"></label>
     <p>Daily reminders run at 08:00 Nigeria time (WAT). Hourly schedules use the selected interval. Completed items and archived documents are excluded.</p>
     <p id="notificationSettingsError" role="status"></p><button class="primary" type="submit">Save notification settings</button>
   </form>
@@ -168,9 +230,9 @@
       <div id="roleList"></div></div>
     </section>
     <section id="adminAccess" hidden></section>
-    <section class="panel" id="adminNotifications" hidden>
+    <section class="panel" id="adminNotifications" hidden><p id="mailHealth"></p>
       <div class="section-head"><h2>Notification log</h2><div class="actions"><button id="refreshMail">Refresh log</button><button class="primary" id="remind">Send due emails</button></div>
-      <p class="report-note" id="mailSchedule"></p><p class="report-note">GoDaddy · Only staff with enabled Microsoft sign-in receive emails. Acceptance confirms gateway submission, not inbox delivery.</p><p id="mailResult" class="report-note" role="status"></p><ul id="deliveryLog"></ul>
+      <p class="report-note" id="mailSchedule"></p><p class="report-note">GoDaddy · Only staff with an enabled sign-in method receive emails. Acceptance confirms gateway submission, not inbox delivery.</p><p id="mailResult" class="report-note" role="status"></p><ul id="deliveryLog"></ul>
       <p id="notificationSettingsSummary" class="management-note"></p>
       <ul id="log"></ul>
     </section>
@@ -193,16 +255,19 @@
     <div class="section-head"><h2 id="editStaffTitle">Edit staff member</h2><button type="button" data-close="editStaffDialog">Close</button></div>
     <p id="editStaffOrganization"></p>
     <label>Name<input id="editStaffName" maxlength="120" required></label>
+    <label>Department<input id="department" maxlength="80" list="deptList" placeholder="Select or enter a department"></label><datalist id="deptList"></datalist>
+    <div id="contacts"><label>Line manager<select id="manager"></select></label><label>Compliance officer<select id="officer"></select></label><small>Assign the Compliance Officer role in access settings first. Officers can view organisation reports.</small><label>Pause staff reminders through (optional)<input type="date" id="pause"></label></div>
     <label>Work email<input id="editStaffEmail" type="email" maxlength="254" required></label>
-    <label>Microsoft Entra object ID (optional)<input id="linkObject" maxlength="36" spellcheck="false"></label>
-    <small>Use the directory configured for this organization. A new link requires separate sign-in approval.</small>
+    <label>Sign-in method<select id="staffMethod"></select></label><small id="methodInfo"></small>
+    <label id="entraObject">Microsoft Entra object ID (optional)<input id="linkObject" maxlength="36" spellcheck="false"></label>
+    <small id="entraHelp">Use the directory configured for this organization. A new link requires separate sign-in approval.</small>
     <p id="editStaffError" role="status"></p><button class="primary" type="submit">Save staff member</button>
   </form>
 </dialog>
-<dialog id="importDialog"><form id="importForm"><div class="section-head"><h2>Import staff</h2><button type="button" data-close="importDialog">Close</button></div><p id="importOrganization"></p><p>Use a CSV or the first worksheet of an Excel (.xlsx) file with <strong>Name</strong> and <strong>Email</strong> in the header row. Staff already in this organization are skipped by email. New staff receive its published documents.</p><p><a href="staff-import-template.csv" download>Download CSV template</a></p><label>Staff file<input name="staffFile" type="file" accept=".csv,.xlsx" required></label><button class="primary" type="submit">Import staff</button><p id="importStatus" role="status"></p></form></dialog>
+<dialog id="importDialog"><form id="importForm"><div class="section-head"><h2>Import staff</h2><button type="button" data-close="importDialog">Close</button></div><p id="importOrganization"></p><label>Sign-in method for new staff<select id="importMethod"></select></label><small>Review staff details and enable access after import.</small><p>Use a CSV or the first worksheet of an Excel (.xlsx) file with <strong>Name</strong> and <strong>Email</strong> in the header row. Staff already in this organization are skipped by email. New staff receive its published documents.</p><p><a href="staff-import-template.csv" download>Download CSV template</a></p><label>Staff file<input name="staffFile" type="file" accept=".csv,.xlsx" required></label><button class="primary" type="submit">Import staff</button><p id="importStatus" role="status"></p></form></dialog>
 <dialog id="organizationDialog"><form id="organizationForm"><div class="section-head"><h2 id="organizationFormTitle">Add organization</h2><button type="button" data-close="organizationDialog">Close</button></div><label>Organization name<input id="organizationName" required maxlength="80"></label><p id="organizationError" role="status"></p><button class="primary" id="organizationSubmit" type="submit">Create organization</button></form></dialog>
-<dialog id="upload"><form id="uploadForm"><div class="section-head"><h2 id="publishTitle">New acknowledgment</h2><button type="button" data-close="upload">Close</button></div><p id="publishScope"></p><label>Title<input name="title" required maxlength="100"></label><label>Version<input name="version" value="1.0" required maxlength="20"></label><label>Content <select name="kind"><option value="statement">Text statement</option><option value="file">File attachment</option></select></label><label id="statementField">Statement<textarea name="statement" rows="6" maxlength="20000" required></textarea></label><label id="fileField" hidden>File<input name="attachment" type="file" accept=".pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.txt,.rtf,.odt,.ods,.odp,.csv"></label><p id="attachmentHelp" hidden>PDFs open in the reader. Other supported files download for review.</p><p>Staff can acknowledge the item and separately agree or decline.</p><label class="check" id="scrollField"><input name="scroll" type="checkbox" checked> Require staff to reach the end when content opens in the reader</label><button class="primary" type="submit">Publish to staff</button><p role="status" id="uploadStatus"></p></form></dialog>
-<dialog id="reader"><div class="section-head"><div><h2 id="docTitle"></h2><p id="docVersion"></p></div><button data-close="reader">Close</button></div><div id="pages" tabindex="0" aria-label="Document pages"></div><footer><p id="progress" role="status"></p><div class="actions"><button id="editAgreement" hidden>Edit agreement response</button><button id="cancelAgreementEdit" hidden>Cancel edit</button><button id="decline" hidden>Decline</button><button id="accept">Acknowledge</button><button id="agree" class="primary">I agree</button></div></footer><form id="declineForm" hidden><label>Reason for declining<textarea id="declineReason" required maxlength="1000" rows="3"></textarea></label><p id="declineError" role="status"></p><div class="actions"><button type="button" id="cancelDecline">Cancel</button><button type="submit">Submit decline</button></div></form></dialog>
+<dialog id="upload"><form id="uploadForm"><div class="section-head"><h2 id="publishTitle">New acknowledgment</h2><button type="button" data-close="upload">Close</button></div><label>Audience<select id="audience"></select></label><label>Acknowledgement level<select id="level"></select></label><div id="quiz"><label>True or false statement<input maxlength="500" id="question"></label><label>Correct answer<select id="answer"><option value="">Choose answer</option><option>True</option><option>False</option></select></label></div><details><summary>Escalation days from assignment</summary><label>Line manager<input id="managerDay" type="number" min="1" max="364"></label><label>Compliance officer<input id="officerDay" type="number" min="2" max="365"></label></details><p id="publishScope"></p><label>Title<input name="title" required maxlength="100"></label><label>Version<input name="version" value="1.0" required maxlength="20"></label><label>Content <select name="kind"><option value="statement">Text statement</option><option value="file">File attachment</option></select></label><label id="statementField">Statement<textarea name="statement" rows="6" maxlength="20000" required></textarea></label><label id="fileField" hidden>File<input name="attachment" type="file" accept=".pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.txt,.rtf,.odt,.ods,.odp,.csv"></label><p id="attachmentHelp" hidden>PDFs open in the reader. Other supported files download for review.</p><label class="check" id="scrollField"><input name="scroll" type="checkbox" checked> Require staff to reach the end when content opens in the reader</label><button class="primary" type="submit">Publish to staff</button><p role="status" id="uploadStatus"></p></form></dialog>
+<dialog id="reader"><div class="section-head"><div><h2 id="docTitle"></h2><p id="docVersion"></p></div><button data-close="reader">Close</button></div><div id="pages" tabindex="0" aria-label="Document pages"></div><div id="verification" hidden><label><span id="challenge"></span><select id="choice"><option value="">Choose answer</option><option>True</option><option>False</option></select></label><div id="enhanced"><label class="check"><input type="checkbox" id="declare">I declare that I comply with this policy.</label><button id="reauth">Sign in again, then reopen this item</button></div></div><footer><p id="progress" role="status"></p><div class="actions"><button id="editAgreement" hidden>Edit agreement response</button><button id="cancelAgreementEdit" hidden>Cancel edit</button><button id="decline" hidden>Decline</button><button id="accept">Acknowledge</button><button id="agree" class="primary">I agree</button></div></footer><form id="declineForm" hidden><label>Response type<select id="reasonType"><option>Decline</option><option>Clarification requested</option><option>Exception declared</option><option>Unable to comply</option><option>Not applicable</option></select></label><label>Details<textarea id="declineReason" required maxlength="950" rows="3"></textarea></label><p id="declineError" role="status"></p><div class="actions"><button type="button" id="cancelDecline">Cancel</button><button type="submit">Submit for review</button></div></form></dialog>
 <dialog id="declineNotice" aria-labelledby="declineNoticeTitle"><form method="dialog"><h2 id="declineNoticeTitle">Decline recorded</h2><p id="outreachNotice"></p><p>Reminders will continue while agreement is outstanding.</p><button class="primary" autofocus>OK</button></form></dialog>
 <script type="module" src="app.js"></script>
 </body>

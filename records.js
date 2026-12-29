@@ -1,3 +1,6 @@
+import {randomUUID} from 'node:crypto';
+import {enabled,method,local,methods} from './public/methods.js';
+import {matches} from './public/schedule.js';
 export const directoryId = (value) => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 export const localId = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,80}$/i.test(value);
 import {accessRoles,assigned,ordinary,permissions,rights} from './public/roles.js';
@@ -16,7 +19,7 @@ const sameIdentity = (first, second) => Boolean(directoryId(first?.tenantId) && 
   first.objectId.toLowerCase() === second?.objectId?.toLowerCase());
 
 export function accessFor(state, identity, ownerIdentity) {
-  const owner = sameIdentity(identity, ownerIdentity);
+  const owner = identity.bootstrap===true||(!identity.local&&sameIdentity(identity, ownerIdentity));
   const memberships = Object.create(null);
   for (const organization of state.organizations) {
     if (organization.removed && !owner) continue;
@@ -25,8 +28,9 @@ export function accessFor(state, identity, ownerIdentity) {
       memberships[organization.id] = {role:'owner',roles:['owner'],grants:rights(['owner'],organization),staffId:linked?.id};
       continue;
     }
-    if (organization.entraSettings?.tenantId?.toLowerCase() !== identity.tenantId) continue;
-    const person = organization.staff.find((item) => item.entraVerified === true && sameIdentity(item.entra, identity));
+    if(identity.local&&organization.id!==identity.org)continue;
+    if(!identity.local&&organization.entraSettings?.tenantId?.toLowerCase()!==identity.tenantId)continue;
+    const person = organization.staff.find((item) => enabled(item,organization)&&(identity.local?local(item)&&item.localId===identity.objectId&&item.id===identity.staff&&method(item)===identity.provider:!local(item)&&sameIdentity(item.entra,identity)));
     if (person) {
       const ids=assigned(person);
       const protectedId=organization.staff.find(p=>sameIdentity(p.entra,ownerIdentity))?.id;
@@ -38,7 +42,8 @@ export function accessFor(state, identity, ownerIdentity) {
 
 function viewDocument(document, canReadContent) {
   const {id, title, version, kind, series, archived, scroll, confirmation, statement, filename} = document;
-  return {id, title, version, kind, series, archived, scroll, confirmation, ...(canReadContent ? {statement, filename} : {})};
+  const {answer,...extras}=document;
+  return {...(document.level?{level:document.level,question:document.question,department:document.department,managerDay:document.managerDay,officerDay:document.officerDay}:{}),id, title, version, kind, series, archived, scroll, confirmation, ...(canReadContent ? {statement, filename} : {})};
 }
 
 export function projectState(state, access, ownerIdentity) {
@@ -51,13 +56,14 @@ export function projectState(state, access, ownerIdentity) {
     const ownDocs = new Set(own.map(a=>a.doc));
     const assignments = has('reports') ? organization.assignments : own;
     const staff = organization.staff.flatMap(p=>{
-      const {id,name,email,entra,entraVerified}=p;
-      if(has('directory') && ordinary(p) && !sameIdentity(p.entra,ownerIdentity)) return [{id,name,email,entra,entraVerified,roles:assigned(p)}];
-      if(has('reports') || (id===grant.staffId && (own.length || !grant.grants.length))) return [{id,name,email,restricted:true}];
+      const {id,name,email,entra,entraVerified,department,manager,officer,pauseUntil}=p;
+      const profile={department,manager,officer,pauseUntil,signIn:p.signIn,entraVerified};
+      if(has('directory') && ordinary(p) && !sameIdentity(p.entra,ownerIdentity)) return [{...profile,id,name,email,entra,entraVerified,roles:assigned(p)}];
+      if(has('reports') || (id===grant.staffId && (own.length || !grant.grants.length))) return [{...profile,id,name,email,restricted:true}];
       return [];
     });
     const {interval,unit} = organization.notificationSettings || {interval:1,unit:'days'};
-    return [{id:organization.id,name:organization.name,log:[],staff,assignments,
+    return [{id:organization.id,name:organization.name,signInMethods:organization.signInMethods,log:[],staff,assignments,
       customRoles:(organization.customRoles||[]).filter(r=>grant.roles.includes(r.id)),
       ...(has('directory')?{entraSettings:organization.entraSettings}:{}),
       ...(has('notify')?{notificationSettings:{interval,unit}}:{}),
@@ -80,6 +86,7 @@ export function validateOrganizations(organizations) {
   for (const organization of organizations) {
     requireValue(organization && localId(organization.id) && validText(organization.name, 120) &&
       ['staff', 'docs', 'assignments', 'log'].every((field) => Array.isArray(organization[field])), 'Invalid organization record.');
+    if(organization.signInMethods!==undefined)requireValue(Array.isArray(organization.signInMethods)&&organization.signInMethods.length&&organization.signInMethods.every(k=>Object.hasOwn(methods,k)),'Select at least one sign-in method.');
     const custom=organization.customRoles ?? [];
     requireValue(Array.isArray(custom) && custom.every(r=>r && localId(r.id) && r.id.startsWith('custom-') &&
       validText(r.name,60) && Array.isArray(r.permissions) && r.permissions.length && r.permissions.every(v=>Object.hasOwn(permissions,v))), 'Invalid custom role.');
@@ -90,6 +97,8 @@ export function validateOrganizations(organizations) {
     if (entra) requireValue(directoryId(entra.tenantId) && directoryId(entra.groupId), 'Invalid Entra settings.');
     for (const person of organization.staff) {
       requireValue(person && localId(person.id) && validText(person.name, 200), 'Invalid staff record.');
+      requireValue(Object.hasOwn(methods,method(person))&&(!local(person)||person.email&&!person.entra&&!/[,;<>]/.test(person.email)),'Use a valid work email and only one sign-in method.');
+      if(local(person))requireValue(organization.staff.filter(p=>p.email?.toLowerCase()===person.email.toLowerCase()).length===1,'Local email must be unique in the organisation.');
       if (person.email) requireValue(typeof person.email === 'string' && person.email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(person.email), 'Invalid staff email.');
       if (person.roles !== undefined) requireValue(Array.isArray(person.roles) && person.roles.length &&
         person.roles.every(id=>roles.has(id)||custom.some(r=>r.id===id)), 'Invalid role assignment.');
@@ -108,8 +117,19 @@ export function validateOrganizations(organizations) {
     unique(organization.staff.filter((person) => person.email), 'staff email', (person) => person.email.toLowerCase());
     const staffIds = new Set(organization.staff.map((person) => person.id));
     const documentIds = new Set(organization.docs.map((document) => document.id));
+    for(const p of organization.staff){
+      requireValue(!p.department||validText(p.department,80),'Invalid department.');
+      for(const id of [p.manager,p.officer])requireValue(!id||(staffIds.has(id)&&id!==p.id),'Invalid reporting contact.');
+      requireValue(!p.officer||organization.staff.some(s=>s.id===p.officer&&s.roles?.includes('compliance')),'Reassign staff before removing the compliance role.');
+      requireValue(!p.pauseUntil||/^\d{4}-\d{2}-\d{2}$/.test(p.pauseUntil),'Invalid absence date.');
+    }
+    for(const d of organization.docs)if(d.level!==undefined){
+      requireValue([1,2,3,4].includes(d.level)&&(!d.department||validText(d.department,80))&&Number.isInteger(d.managerDay)&&Number.isInteger(d.officerDay)&&d.managerDay>0&&d.managerDay<d.officerDay&&d.officerDay<=365,'Invalid campaign settings.');
+      if(d.level>=3)requireValue(validText(d.question,500)&&['True','False'].includes(d.answer),'Assessment required.');
+    }
     const settings = organization.notificationSettings;
     if (settings) {
+      requireValue(!settings.holidays||(Array.isArray(settings.holidays)&&settings.holidays.every(d=>typeof d==="string"&&d.length===10)),"Invalid holiday list.");
       requireValue(Number.isSafeInteger(settings.interval) && settings.interval >= 1 && ['hours', 'days'].includes(settings.unit), 'Invalid reminder settings.');
       if (settings.recipientIds !== undefined) requireValue(Array.isArray(settings.recipientIds) &&
         settings.recipientIds.every((id) => staffIds.has(id)), 'Decline recipients must belong to this organization.');
@@ -155,8 +175,8 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
             continue;
           }
           requireValue(ordinary(person) && !sameIdentity(person.entra,ownerIdentity),'Restricted staff changes.');
-          const {id,name,email,entra}=person;
-          roster.set(id,{...old,id,name,email,entra});
+          const {id,name,email,entra,department,signIn}=person;
+          roster.set(id,{...old,id,name,email,entra,department,signIn});
         }
         patch.staff=[...roster.values()];
       }
@@ -166,8 +186,8 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
       }
       if(has('directory')) {
         patch.assignments=[...patch.assignments];
-        for(const person of patch.staff.filter(p=>!previous.staff.some(old=>old.id===p.id))) {
-          for(const doc of patch.docs) if(!doc.archived && !patch.assignments.some(a=>a.staff===person.id && a.doc===doc.id))
+        for(const person of patch.staff.filter(p=>!previous.staff.some(old=>old.id===p.id && old.department===p.department))) {
+          for(const doc of patch.docs) if(matches(person,doc)&&!doc.archived && !patch.assignments.some(a=>a.staff===person.id && a.doc===doc.id))
             patch.assignments.push({staff:person.id,doc:doc.id,due:Date.now()+604800000});
         }
       }
@@ -201,12 +221,20 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
     }
     for (const person of incoming.staff) {
       const old = oldStaff.get(person.id);
+      if(local(person)){
+        const unchanged=old?.localId&&old.email===person.email&&method(old)===method(person);
+        person.localId=unchanged?old.localId:randomUUID();
+        person.entraVerified=!!(unchanged&&old.entraVerified);
+        continue;
+      }
+      delete person.localId;
       if (!sameIdentity(old?.entra, person.entra)) person.entraVerified = false;
       else person.entraVerified = old.entraVerified === true;
     }
     const assignments = incoming.assignments.map((item) => {
       const key = item.staff + '/' + item.doc;
       const original = oldAssignments.get(key);
+      if(!original)requireValue(matches(incoming.staff.find(p=>p.id===item.staff),incoming.docs.find(d=>d.id===item.doc)),'Staff member outside department.');
       oldAssignments.delete(key);
       return {...(original || {staff: item.staff, doc: item.doc, due: item.due, assignedAt: Date.now()}), ...(item.reminded ? {reminded: item.reminded} : {})};
     });
@@ -216,12 +244,19 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
   return validateOrganizations([...merged.values()]);
 }
 
-export function recordResponse(organization, staffId, documentId, action, reason, now) {
+export function recordResponse(organization, staffId, documentId, action, reason, now, input={}, fresh=0) {
   const document = organization.docs.find((item) => item.id === documentId);
   const record = organization.assignments.find((item) => item.staff === staffId && item.doc === documentId);
   if (!document || !record || document.archived) return null;
   const acknowledge = record.acknowledgedAt || (document.confirmation !== 'agree' ? record.done : undefined);
   const agree = !record.declinedAt && (record.agreedAt || (document.confirmation === 'agree' ? record.done : undefined));
+  if(document.level===1) requireValue(action==='acknowledge','Receipt only.');
+  if(document.level>=2&&action==='agree'){
+    requireValue(acknowledge,'Acknowledge before confirming.');
+    if(document.level>=3)requireValue(input.answer===document.answer,'Incorrect answer. Review the policy and retry.');
+    if(document.level===4)requireValue(input.declared===true&&fresh>0&&fresh<=now&&now-fresh<300000,'Declare compliance and sign in again.');
+    if(!agree)record.verification={level:document.level,at:now,passed:document.level>=3,...(document.level===4?{declared:true,fresh}:{})};
+  }
   if (action === 'acknowledge') {
     record.acknowledgedAt = acknowledge || now;
   } else if (action === 'agree' || action === 'decline') {
@@ -239,7 +274,7 @@ export function recordResponse(organization, staffId, documentId, action, reason
       record.declineReason = reason;
       delete record.agreedAt;
       const person = organization.staff.find((item) => item.id === staffId);
-      const settings = organization.notificationSettings;
+    const settings = organization.notificationSettings;
       const recipientIds = new Set(settings?.recipientIds || []);
       const legacyEmails = new Set((settings?.recipients || []).map((email) => email.toLowerCase()));
       const recipients = organization.staff.filter((item) => item.email &&

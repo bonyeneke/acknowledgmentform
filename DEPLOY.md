@@ -1,10 +1,27 @@
 # Staff Acknowledgments on GoDaddy
 
-Use this ZIP with **GoDaddy Node.js Hosting**. The app runs on Node.js 22, uses GoDaddy’s managed MySQL for private records and attachments, and signs staff in directly with Microsoft Entra.
+Use this ZIP with **GoDaddy Node.js Hosting**. The app runs on Node.js 22, uses GoDaddy’s managed MySQL for private records and attachments, and supports Microsoft Entra, local passwords and emailed codes.
 
 ## Upload the ZIP
 
 In your GoDaddy Node.js Hosting dashboard, select **Upload ZIP**, choose **staff-acknowledgments-godaddy.zip**, and deploy. The ZIP contains package.json, the start and build commands, and the application at its root. GoDaddy installs the dependencies and supplies the PORT and DB environment variables. The app displays a setup page until Entra and MySQL are configured. [GoDaddy upload guide](https://www.godaddy.com/en-uk/help/upload-my-ai-generated-app-to-nodejs-hosting-42987)
+
+## Version 31.1 hybrid sign-in
+
+Existing installations retain Microsoft sign-in by default. Back up MySQL and keep SESSION_KEY unchanged on upgrade. The first launch also binds the authentication store to AUTH_STORAGE_KEY (a separate persistent 64-character hex secret, recommended) or SESSION_KEY if omitted. Keep that key in your secret manager with a secure backup. To rotate SESSION_KEY later, keep the original authentication key as AUTH_STORAGE_KEY. An unexpected key change prevents startup.
+
+Choose one application owner configuration.
+
+- Existing Microsoft owner. Leave OWNER_MODE unset and use the Microsoft configuration below. Each organisation may separately permit local staff accounts.
+- Standalone owner. Set OWNER_MODE=local and LOCAL_OWNER_EMAIL to a protected, verified owner mailbox. Set APP_ORIGIN, SESSION_KEY, managed MySQL and a working email gateway. Omit the Microsoft variables for a standalone deployment. Use organisation code @owner with the owner email and choose Set or reset password. This dedicated account is separate from staff. Staff use their own organisation code. To also enable Microsoft sign-in configure the Entra client, secret and allowed tenant IDs including OWNER_TENANT_ID. Changing owner mode transfers application ownership. Protect environment access.
+
+The owner and all privileged users, including delegated auditors, must enrol an authenticator after primary login. Scan the QR in an authenticator app, securely store the recovery key separately, and enter the six-digit code. An unused recovery key can replace a lost authenticator after primary login. Re-enrol immediately when prompted. First enrolment should be supervised. Never send a setup key or recovery key to support. Keep the service clock synchronised.
+
+In Settings → Authentication select the available sign-in methods. Copy the organisation code from that panel. In Staff roster choose a method when editing or adding a person, or choose a default for an import batch. Verify the mailbox or Entra ID independently and enable the account under Settings → Access rights. Review the selected names under Invitations before queueing. The invitation link preselects the organisation and method. It cannot authenticate an employee. Changing a local email or method creates a separate identity and requires explicit enablement. Existing assignments remain attached to the staff record. Never reuse an employee record for a different individual. An Entra import flags matching local emails for review.
+
+Passwords require 15 to 256 characters. Setup and resets require an eight-digit email code. Both OTP and setup codes expire in ten minutes, can be used once and allow five incorrect attempts. Email codes require the GoDaddy gateway. Local sessions last one hour. Microsoft sessions last eight hours. Enhanced declarations require a fresh sign-in within five minutes. Privileged accounts also verify their authenticator. Per-account and network limits apply. Use a restricted pilot before rollout. Password hashing may require over 128 MiB per operation with up to two simultaneous operations per process. Allow sufficient hosting memory.
+
+For testing with no external messages use npm test. ACK_EMAIL_ENABLED=false disables email codes and password resets, and cannot be used in standalone owner mode. Use a separate isolated test deployment and controlled mailboxes for provider checks. Sign-in history stores the latest 100 successful application sessions per staff identity from this release. Audit exports include a SignIns worksheet. No passwords or code values are exported.
 
 ## Configure Microsoft sign-in
 
@@ -43,7 +60,7 @@ Automatic Graph directory sync is separate. The application uses the staff recor
 
 The server starts the worker by default. Set ACK_EMAIL_ENABLED=false before starting a preview or staging instance that must not email staff. Keep only the intended production deployment enabled. The worker uses the GoDaddy local JSON email gateway at http://127.0.0.1:2525/api/email/send with the hosting account's default sender. No SMTP password is required. Confirm that the hosting plan supplies this endpoint and keeps the Node.js process running. There is no external wake-up service. A stopped process checks again at startup.
 
-The server checks every minute without a signed-in browser and after admin saves. Only staff with enabled local Entra sign-in in the matching tenant qualify. Use their correct work email. New assignments trigger a separate notification. Existing and imported assignments enter the reminder schedule without a new assignment blast. The first eligible run after 08:00 Africa/Lagos can contact all outstanding staff. Each person receives one summary per organization per reminder run. A new assignment email counts towards that item's interval. Daily schedules use calendar days. Hourly schedules use elapsed hours. Existing custom frequencies are preserved. Declines remain outstanding until acknowledgment and agreement are both recorded.
+The server checks every minute without a signed-in browser and after admin saves. Only enabled staff with an allowed sign-in method qualify. Use their correct work email. New assignments trigger a separate notification. Existing and imported assignments enter the reminder schedule without a new assignment blast. The first eligible run after 08:00 Africa/Lagos can contact all outstanding staff. Each person receives one summary per organization per reminder run. A new assignment email counts towards that item's interval. Daily schedules use calendar days. Hourly schedules use elapsed hours. Existing custom frequencies are preserved. Declines remain outstanding until acknowledgment and agreement are both recorded.
 
 In Settings choose the interval. Notifications shows the most recent 500 email attempts per organization. Refresh log reads history without sending. Send due emails can run before 08:00 but respects prior sends and retry delays. Failed attempts retry after 15 minutes with exponential backoff up to one day. A gateway receipt confirms acceptance only. After an ambiguous timeout or crash, a retry may duplicate an accepted message. History and send times use separate MySQL records and are not included in browser backups.
 
@@ -60,10 +77,37 @@ The server identifies the Application Owner using OWNER_TENANT_ID and OWNER_OBJE
 In Settings → Access rights, click the person's role and tick one or more additional roles. Clearing all selections restores Staff. Existing single-role records continue to work. Refresh after permission changes. The server checks current grants on each request.
 
 - Organization Administrator manages organization staff, role assignments, documents, settings, reports and reminders. Only the owner manages organizations, tenant IDs, migrations and custom role definitions.
-- IT Administrator manages Staff and Partner records, imports work emails, edits Entra object IDs, approves sign-in and resends Microsoft sign-in links. They cannot change privileged accounts or roles. Configure the tenant first. New or changed links require approval under Sign-in access. Verify work email and identity before enabling. Invitations contain no credentials and use the configured mail gateway.
+- IT Administrator manages Staff and Partner records, imports work emails, edits Entra object IDs, approves sign-in and resends invitations. They cannot change privileged accounts or roles. Configure the tenant first. New or changed links require approval under Sign-in access. Verify work email and identity before enabling. Invitations contain no credentials and use the configured mail gateway.
 - Acknowledgment Administrator publishes and archives documents, assigns items to staff, views and exports reports, and sends reminders.
 - Reports Viewer reads and exports reports including decline reasons.
 - Notification Coordinator reviews email attempts and sends due messages.
 - Partner and Staff only have personal response access unless given additional roles.
 
 Under Roles & permissions the owner can create, edit or delete organization-specific roles. Combine directory management, reports, publishing (includes reports) and notifications. Grants are additive. Unassign a role before deleting it. The demo previews roles locally using simulated mail and identities.
+
+## Compliance centre
+Assign Compliance Officer under role management. This grants organisation-wide report access including issue reasons. Only an assigned officer or administrator can record review notes. Nobody can review their own case. A review never signs for an employee.
+Edit each staff profile as administrator to set department, manager and officer. Check missing contacts in Compliance centre. Use verified accounts and test delivery before rollout.
+Department matches are case-insensitive. Adding a department assigns matching active items. Transfers retain prior assignments. A replacement version archives the previous one for everyone.
+New campaigns default to one manager alert after 5 elapsed days and one officer alert after 10, independent of reminder frequency. Pausing an employee through a Lagos calendar date also pauses their escalations. Older campaigns keep their original rules.
+Enhanced responses need a true/false assessment, declaration and fresh sign-in using the verification button within five minutes. Reopen the item after signing in.
+Check Notifications for scheduler health and gateway history. Monitor the hosting process externally for outages. JSON evidence covers the selected assignments and available policy metadata. Retain original attachments separately.
+
+## Invitations and activation
+Use Invitations → Select eligible → Preview invitations to review individual email recipients. Only enabled, verified accounts with valid work addresses qualify. The activation ledger starts with this release. Existing staff must sign in again before they appear as activated. Sign-ins are recorded when the application loads a new authenticated session. Link opens can include mail scanners and never grant access.
+
+Automatic invitations are off on upgrade. Save Invitation settings to opt in for subsequently enabled users. The background process polls every minute while the Node service is running. Default throughput is ten invitation-related attempts per organisation per minute, separate from document reminders. Configure this below the provider limit. Gateway acceptance does not confirm inbox delivery. Failed attempts retry after 15, 30 and 60 minutes before manual retry. If the gateway accepts a message but times out, a retry may duplicate it.
+
+Links expire after seven days by default. Each lead time is measured from the first accepted invitation. The default follow-ups are days 1 and 3, line manager day 5 and assigned compliance officer day 7. Outstanding status starts on day 10. A successful sign-in stops follow-up and retires tracking links. Reminders for assigned documents are independent. Verify delivery and sign-in with a controlled pilot before bulk use. The activation ledger is stored separately in MySQL and is not part of demo migration.
+
+## Version 31 — Audit evidence
+
+Sign in as application owner or organisation administrator and open Audit evidence. The date range selects assignments by UTC assignment date, with both boundaries included. The latest recorded status is used. Undated assignments appear only when both date fields are empty. The population is assignment based. A person with multiple policies contributes one record per policy version.
+
+Use the full ZIP for the registers, PDF reports, optional original files and certificates, and the SHA-256 manifest. Filtered exports omit the organisation-wide event trail. Only administrators can export administrative, delivery and account history. Exception text is withheld unless explicitly requested. Keep the downloaded material in restricted storage. The export limit is 120 MiB of included originals before ZIP overhead. Split large selections by policy. PDFs use Latin transliteration with unsupported characters replaced. Consult the Unicode Excel or CSV register for exact names.
+
+A certificate records a response, not ongoing compliance or a legally qualified signature. The QR contains an opaque reference. Compare the returned person, policy, version, time and fingerprint in Audit evidence. A later changed response can invalidate the original reference. Each employee can generate their own current certificate from their document card. Documents first assigned with this release capture the employee profile and source digest. Older records are labelled as current profile or unavailable. A modified captured source blocks export. No approval or exception closure is inferred. The sample policy has no original attachment.
+
+Grant temporary auditor access to an enabled staff-only account. Choose expiry, optional department and version, export permission and restricted details. Have the auditor reload after a grant. Existing separate roles remain in effect. Access expires on the server. Revocation cannot retrieve previously downloaded information. Read-only is an application control and cannot prevent screenshots. Text statements can be inspected in the register. File originals require authorised ZIP downloads.
+
+Administrator packs use the same MySQL storage as other records. The default retention is 90 days from generation. Changes apply to new packs. Expired packs are denied and their payloads overwritten by the hourly cleanup task when running. Database backups and external copies follow their own retention policies. Staff, event logs and source records are separate from archive retention. Monitor storage and back up the database. The two SHA-256 event chains cover application changes and evidence actions beginning at upgrade. They detect changes against retained hashes but are not external immutable storage. Independently secure periodic exports and database backups. Activation records are summaries, with detailed assignment mail events available from this release. Monitor event growth and memory before large rollouts.

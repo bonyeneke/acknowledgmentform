@@ -1,5 +1,7 @@
+import {enabled} from './public/methods.js';
+import {invitations} from './invitations.js';
 import {Conflict} from './storage.js';
-import {due, outstanding} from './public/schedule.js';
+import {escalation,due, outstanding} from './public/schedule.js';
 
 export async function gateway(message) {
   const response = await fetch('http://127.0.0.1:2525/api/email/send', {
@@ -13,14 +15,12 @@ export async function gateway(message) {
 }
 
 function plan(org, person, book, now, manual) {
-  if (!person || org.removed || person.disabled || person.active === false ||
-      !person.entraVerified || !person.entra?.objectId || !org.entraSettings?.tenantId ||
-      person.entra.tenantId.toLowerCase() !== org.entraSettings.tenantId.toLowerCase()) return [];
+  if(!enabled(person,org))return [];
   const docs = new Map(org.docs.map(d => [d.id,d]));
   const fresh = [], pending = [];
   for (const item of org.assignments) {
     const doc = docs.get(item.doc);
-    if (item.staff !== person.id || !outstanding(item,doc)) continue;
+    if (person.pauseUntil>=new Date(now+3600000).toISOString().slice(0,10) || item.staff !== person.id || !outstanding(item,doc)) continue;
     const key = person.id + '/' + doc.id;
     const record = book.items[key] || {};
     if (record.retry > now) continue;
@@ -28,10 +28,12 @@ function plan(org, person, book, now, manual) {
     if (item.assignedAt && !record.last) fresh.push(entry);
     else if (due(now,record.last,org.notificationSettings,manual)) pending.push(entry);
   }
-  return [fresh,pending];
+  const alerts=escalation(org,person,now).filter(e=>!book.items[e.key]?.last && !(book.items[e.key]?.retry>now));
+  return [fresh,pending,alerts];
 }
 
 export function notifications({storage, origin, deliver = gateway, clock = Date.now}) {
+  const activation=invitations({storage,origin,deliver,clock});
   const read = async key => {
     const row = await storage.read(key);
     return [row ? JSON.parse(row.bytes) : null,row?.revision ?? null];
@@ -54,18 +56,22 @@ export function notifications({storage, origin, deliver = gateway, clock = Date.
     const org = snapshot || await current();
     if (!org) return result;
     const people = org.staff.filter(person => plan(org,person,book,clock(),manual).some(list => list.length));
+    if (!manual && (!book.checked || clock()-book.checked>=300000)) {
+      book.checked=clock();
+      if(!people.length) await persist(0);
+    }
     if (!people.length) return result;
     try {
       // Revision-checked lease across processes. Reserve each batch before contacting the gateway.
       await persist(clock()+90000);
       for (const person of people) {
-        for (const index of [0,1]) {
+        for (const index of [0,1,2]) {
           const latest = await current();
           if (!latest) break;
           const target = latest.staff.find(p => p.id === person.id);
           const entries = plan(latest,target,book,clock(),manual)[index];
           if (!entries?.length) continue;
-          const kind = index ? 'Reminder' : 'New assignment';
+          const kind = index===2?'Escalation':index ? 'Reminder' : 'New assignment';
           const now = clock();
           for (const {key} of entries) (book.items[key] ||= {}).retry = now + 900000;
           await persist(now+90000);
@@ -90,8 +96,8 @@ export function notifications({storage, origin, deliver = gateway, clock = Date.
             }
             result.failed++;
           }
-          book.log.unshift({at:now,message:kind+' '+status+' · '+target.name+' · '+entries.map(e=>e.title).join(', ')});
-          book.log.length = Math.min(500,book.log.length);
+          book.log.unshift({at:now,keys:entries.map(e=>e.key),delivery:kind+' '+status+' / '+target.name,message:kind+' '+status+' · '+target.name+' · '+entries.map(e=>e.title).join(', ')});
+          if(book.log.length>500)(book.older||=[]).push(...book.log.splice(500));
           await persist(clock()+90000);
         }
       }
@@ -108,11 +114,11 @@ export function notifications({storage, origin, deliver = gateway, clock = Date.
     running = true;
     try {
       for (const org of await state()) if (!org.removed) {
+        try { await activation.run(org.id); } catch { console.error('Invitation processing failed',org.id); }
         try { await run(org.id,false,org); } catch { console.error('Notification check failed for',org.id); }
       }
     } catch { console.error('Notification storage unavailable'); }
     finally { running = false; }
   }
-  return {run,history,tick,invite:person=>deliver({to:[person.email],subject:'Staff Acknowledgments — sign in with Microsoft',
-    text:'Your access is ready. Use your work Microsoft account to sign in at '+origin+'/auth/login?tenant='+encodeURIComponent(person.entra.tenantId)}),start(){setInterval(tick,60000).unref();void tick();}};
+  return {run,history,evidenceHistory:async id=>{const b=(await read(keyFor(id)))[0];return [...(b?.log||[]),...(b?.older||[])]},tick,checked:async id=>(await read(keyFor(id)))[0]?.checked,activation,start(){setInterval(tick,60000).unref();void tick();}};
 }

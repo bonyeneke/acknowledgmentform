@@ -60,7 +60,8 @@ export function reconcileEntraMembers(organization, members) {
     const matchedId = byObject.get(member.objectId);
     const matchedEmail = byEmail.get(member.email);
     let issue = '';
-    if (duplicateIds.has(member.objectId) || duplicateEmails.has(member.email)) issue = 'Duplicate object ID or email in CSV';
+    if(matchedEmail?.signIn&&matchedEmail.signIn!=='entra')issue='Existing local sign-in. Change the staff profile explicitly before linking.';
+    else if (duplicateIds.has(member.objectId) || duplicateEmails.has(member.email)) issue = 'Duplicate object ID or email in CSV';
     else if (matchedId && matchedEmail && matchedId !== matchedEmail) issue = 'Email belongs to another staff record';
     else if (!matchedId && matchedEmail?.entra) issue = 'Email is linked to a different Entra identity';
     else if (!matchedId && !matchedEmail && names.has(member.name.toLowerCase())) issue = 'Name matches an existing record with a different or missing email';

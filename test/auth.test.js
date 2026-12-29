@@ -47,7 +47,9 @@ test('Entra login validates state, issues protected cookies, and restricts logou
   const loggedIn = await call('/auth/callback?code=example&state=state', {cookie});
   assert.equal(loggedIn.headers.Location, '/');
   const session = loggedIn.headers['Set-Cookie'][1].split(';')[0];
-  assert.deepEqual(auth.identify({headers: {cookie: session}}), {tenantId, objectId});
+  const {issued,...identity}=auth.identify({headers:{cookie:session}});
+  assert.ok(issued>0);
+  assert.deepEqual(identity,{tenantId,objectId});
   const split = session.indexOf('=') + 1;
   const tampered = session.slice(0, split) + (session[split] === 'a' ? 'b' : 'a') + session.slice(split + 1);
   assert.equal(auth.identify({headers: {cookie: tampered}}), null);

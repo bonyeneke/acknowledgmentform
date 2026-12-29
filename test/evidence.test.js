@@ -1,0 +1,50 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {testStorage} from '../storage.js';
+import {changes,delegated,evidence,intact,purge} from '../audit.js';
+import {select,build,summary} from '../public/evidence.js';
+import {hash} from '../public/formats.js';
+const id={tenantId:'t',objectId:'user'};
+export function sampleOrg(){
+ const staff=['Ada','Ann','Jo'].map((name,i)=>({name,id:'p'+i,department:i?'Risk':'IT',email:'person'+i+'@example.org',entraVerified:true,entra:{tenantId:'t',objectId:'u'+i}}));
+ const docs=[{title:'Data protection',id:'policy-one',kind:'statement',statement:'Protect confidential files.',version:'2',level:2}];
+ const assignments=staff.map((p,i)=>({staff:p.id,doc:docs[0].id,assignedAt:100000,due:900000,...(i===0?{acknowledgedAt:200000,agreedAt:300000}:i===1?{declinedAt:400000,declineReason:'restricted reason'}:{})}));
+ return {id:'org',name:'Example services',docs,staff,assignments};
+}
+test('Snapshot, period, digest and tamper checks',async()=>{
+ const o=sampleOrg(),state=await changes({organizations:[]},[o],id);
+ o.staff[0].department='Risk';const rows=select(o,{department:'IT'});
+ assert.equal(rows.length,1);assert.equal(rows[0].p.department,'IT');
+ assert.equal(select(o,{from:'2020-01-01'}).length,0);
+ const prior=await summary(o,rows);assert.match(prior[0].ref,/^ACK-/);
+ assert.ok(intact(state.audit.oorg));state.audit.oorg[0].action='altered';assert.equal(intact(state.audit.oorg),false);
+ o.docs[0].statement='Changed';await assert.rejects(build(o,rows,{format:'zip'},{mark:'Test'}),/mismatch/);
+});
+test('Scoped auditor downloads, exception masking, expiry and personal certificate',async t=>{
+ const dir=await mkdtemp('/tmp/evtest-');t.after(()=>rm(dir,{recursive:true,force:true}));
+ const storage=testStorage(dir),o=sampleOrg(),state=await changes({organizations:[]},[o],id);
+ let revision=await storage.write('state.json',Buffer.from(JSON.stringify(state)),null);
+ const admin={role:'owner'},viewer={role:'staff',staffId:'p1'},activation={manage:async()=>({rows:{}})};
+ const call=(g,input)=>evidence({state,revision,o,g,id,storage,input,activation,send:(status,data)=>({status,data})});
+ assert.equal((await call(viewer,{action:'list'})).status,403);
+ const grant={action:'grant',staff:'p1',department:'Risk',until:Date.now()+30000};
+ revision=(await call(admin,grant)).data.revision;
+ assert.equal((await call(viewer,{action:'list'})).data.rows.length,2);
+ const request={action:'generate',filters:{format:'xlsx',details:true}};
+ assert.equal((await call(viewer,request)).status,403);
+ revision=(await call(admin,{...grant,download:true})).data.revision;
+ const x=await call(viewer,request);
+ assert.equal(x.status,200);assert.equal(x.data.includes('restricted reason'),false);assert.equal(x.data.includes('Ada'),false);
+ assert.equal((await call(viewer,{action:'certificate',doc:'policy-one',staff:'p0'})).status,403);
+ assert.equal((await call({role:'staff',staffId:'p0'},{action:'certificate',doc:'policy-one'})).data.toString('ascii',0,4),'%PDF');
+ state.delegations.oorg.up1.until=1;assert.equal(delegated(state,o,viewer),null);
+ assert.equal((await call(viewer,request)).status,403);
+ const pack=(await call(admin,{action:'generate',filters:{format:'zip',certificates:true,originals:true}})).data;
+ const [archive]=(await call(admin,{action:'list'})).data.packs;
+ assert.equal(await hash(pack),archive.hash);
+ assert.deepEqual((await call(admin,{action:'archive',key:archive.key})).data,pack);
+ const row=await storage.read('evidence/org'),value=JSON.parse(row.bytes);value.packs[0].expires=0;
+ await storage.write('evidence/org',Buffer.from(JSON.stringify(value)),row.revision);
+ await purge(storage);assert.equal((await storage.read(archive.key)).bytes.toString(),'Expired');
+});

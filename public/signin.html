@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · Staff Acknowledgments</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="signin.css">
+<main class="login"><section class="panel">
+<div class="loginBrand"><span>✓</span> Staff Acknowledgments</div>
+<h1 id="title">Sign in</h1><p id="intro">Use the method assigned by your organisation.</p>
+<div id="primary">
+<a id="microsoft" href="/auth/login" hidden>Sign in with Microsoft</a>
+<form id="login">
+<label>Organisation code<input id="org" required maxlength="81" placeholder="From your invitation" autocomplete="organization"></label>
+<label>Work email<input type="email" id="email" required maxlength="254" autocomplete="username"></label>
+<label>Sign-in method<select id="mode"><option value="password">Email and password</option><option value="otp">Email one-time code</option><option value="reset">Set or reset password</option></select></label>
+<div id="mail" hidden><button type="button" id="send">Send email code</button><label>Eight-digit email code<input id="code" inputmode="numeric" pattern="[0-9]{8}" autocomplete="one-time-code"></label></div>
+<label id="pwd">Password<input type="password" id="password" autocomplete="current-password" minlength="15" maxlength="256"></label>
+<small id="hint" hidden>Use 15 to 256 characters. Choose a unique password.</small>
+<button id="submit" class="primary">Sign in</button><button id="forgot" type="button">Set or reset password</button></form></div>
+<form id="factor" hidden><div id="setup" hidden><p>Scan with an authenticator app or enter this setup key manually. Keep it private.</p><canvas id="qr"></canvas><code id="secret"></code><p>Save this one-time recovery key in your password manager before continuing. Use it if you lose your authenticator.</p><code id="backup"></code></div>
+<label>Authenticator code or recovery key<input id="totp" autocomplete="one-time-code" pattern="[0-9]{6}|[0-9a-f]{32}" required></label>
+<button class="primary">Verify and continue</button></form>
+<p id="result" role="status"></p>
+<form id="exit" hidden method="post" action="/auth/logout"><button>Sign out</button></form>
+</section></main><script type="module" src="signin.js"></script></html>

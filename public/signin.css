@@ -1,0 +1,13 @@
+body{background:linear-gradient(120deg,#eaf6ff,#f4fcfa);min-height:100vh}
+.login{max-width:490px;margin:0 auto;padding:5vh 14px}
+.login .panel{padding:clamp(18px,5vw,36px);box-shadow:0 20px 65px #144a7014}
+.loginBrand{display:flex;align-items:center;gap:10px;font-weight:700;color:#104670}
+.loginBrand span{background:#087b64;color:white;padding:6px 10px;border-radius:10px}
+.login h1{margin:28px 0 6px;font-size:28px;color:#123855}
+.login label{display:grid;gap:7px;margin:14px 0}
+.login input,.login select,.login button,.login a{width:100%;min-height:42px}
+.login button{margin-top:9px}
+.login a{display:block;text-align:center;color:#105589;border:1px solid #9bbed7;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;margin:20px 0}
+.login [hidden]{display:none!important}
+.login canvas,.login code{display:block;margin:12px auto;max-width:100%;overflow-wrap:anywhere;text-align:center}
+#result{color:#155478}

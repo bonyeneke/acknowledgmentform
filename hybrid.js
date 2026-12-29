@@ -1,0 +1,179 @@
+import {createHmac,randomBytes,randomInt,scrypt,timingSafeEqual} from 'node:crypto';
+import {promisify} from 'node:util';
+import {seal,unseal,cookie,setCookie,sessionCookie,redirect} from './auth.js';
+import {enabled,method,local} from './public/methods.js';
+import {Conflict} from './storage.js';
+const derive=promisify(scrypt);
+const same=(a,b)=>a.length===b.length&&timingSafeEqual(a,b);
+const minute=60000;
+const random=()=>randomBytes(24).toString('base64url');
+const sealUntil=8640000000000000;
+const encode32=buf=>{
+ let out='',bits=0,n=0;
+ for(const byte of buf){n=(n<<8)|byte;bits+=8;while(bits>=5){bits-=5;out+='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[(n>>>bits)&31]}}
+ return out;
+};
+export function authenticator(key,step){
+ const msg=Buffer.alloc(8);msg.writeBigUInt64BE(BigInt(step));
+ const h=createHmac('sha1',key).update(msg).digest();
+ return String((h.readUInt32BE(h[19]&15)&0x7fffffff)%1000000).padStart(6,'0');
+}
+export function hybrid({env,storage,deliver,entra,clock=Date.now}){
+ const origin=new URL(env.APP_ORIGIN).origin;
+ if(!origin.startsWith('https://')||!/^[a-f0-9]{64}$/i.test(env.SESSION_KEY||''))throw Error('Set HTTPS APP_ORIGIN and SESSION_KEY.');
+ const key=Buffer.from(env.SESSION_KEY,'hex');
+ const vaultKey=Buffer.from(env.AUTH_STORAGE_KEY||env.SESSION_KEY,'hex');
+ if(vaultKey.length!==32)throw Error('Invalid AUTH_STORAGE_KEY.');
+ const mac=s=>createHmac('sha256',vaultKey).update(s).digest('hex');
+ const ownerMail=env.LOCAL_OWNER_EMAIL?.trim().toLowerCase();
+ const ownerKey=ownerMail&&mac('owner/'+ownerMail);
+ const ttl=3600;
+ const account=id=>id.tenantId+'/'+id.objectId;
+ const path=id=>'security/'+mac(account(id));
+ const load=async k=>{
+  const row=await storage.read(k);
+  return {rec:row?JSON.parse(row.bytes):{},rev:row?.revision??null};
+ };
+ const put=(k,r,v)=>storage.write(k,Buffer.from(JSON.stringify(r)),v);
+ const raw=req=>unseal(key,sessionCookie,cookie(req,sessionCookie));
+ const outCookie=id=>setCookie(sessionCookie,seal(key,sessionCookie,id),Math.floor((id.expires-clock())/1000));
+ const state=async()=>JSON.parse((await storage.read('state.json'))?.bytes||'{}');
+ async function find(org,email){
+  if(ownerMail&&org==='@owner'&&ownerMail===email)return {bootstrap:true,local:true,tenantId:'local-owner',objectId:ownerKey,provider:'password',email,org};
+  const o=(await state()).organizations?.find(x=>x.id===org);
+  const p=o?.staff.find(p=>local(p)&&enabled(p,o)&&p.email.toLowerCase()===email);
+  return p&&{local:true,org,staff:p.id,email,tenantId:'local-'+org,objectId:p.localId,provider:method(p)};
+ }
+ async function identify(req){
+  const session=raw(req);
+  if(!session)return null;
+  if(!session.local){
+   const id=entra?.identify(req);if(!id)return null;
+   return {...id,mfa:session.mfa===true};
+  }
+  const current=await find(session.org,session.email);
+  if(!current||current.objectId!==session.objectId)return null;
+  const {rec}=await load(path(session));
+  if(session.version!==rec.version||session.issued<=(rec.revoked||0))return null;
+  return session;
+ }
+ async function limit(name,max,span){
+  const k='throttle/'+mac(name);
+  for(let i=0;i<4;i++){
+   const {rec,rev}=await load(k);
+   const times=(rec.times||[]).filter(t=>t>clock()-span);
+   if(times.length>=max)return false;
+   try{await put(k,{times:[...times,clock()]},rev);return true}catch(e){if(!(e instanceof Conflict))throw e}
+  }
+  return false
+ }
+ async function passwordHash(password,salt){
+  return derive(password,salt,64,{N:131072,r:8,p:1,maxmem:192*1024*1024});
+ }
+ let busy=0;
+ async function route(req,res,url,body,send){
+  const action=url.pathname.slice('/auth/'.length);
+  if(action==='logout'&&req.method==='POST'&&req.headers.origin===origin){
+   const id=raw(req);
+   if(id?.local){
+    const k=path(id),{rec,rev}=await load(k);rec.revoked=clock();await put(k,rec,rev);
+   }
+   return redirect(res,'/',[setCookie(sessionCookie,'',0),setCookie('__Host-ack-login','',0)]);
+  }
+  if(!['code','password','reset','otp','factor','enrol'].includes(action)){
+   if(entra)return entra.route(req,res,url);
+   return send(404,{error:'Microsoft sign-in is not configured.'});
+  }
+  if(req.method!=='POST'||req.headers.origin!==origin||req.headers['x-acknowledgment-request']!=='1')return send(403,{error:'Open the sign-in page.'});
+  const input=await body(req,4096);
+  const email=String(input.email||'').trim().toLowerCase(),org=String(input.org||'').trim();
+  const factor=action==='factor'||action==='enrol';
+  const id=factor?await identify(req):await find(org,email);
+  const nope=()=>send(401,{error:'Sign-in failed. Check the organisation, method and credentials or request a new code.'});
+  const wait=()=>send(429,{error:'Too many attempts. Please try again later.'});
+  const generic=()=>send(200,{message:'If the account is eligible, a code will arrive by email. It expires in 10 minutes.'});
+  if(!await limit('network/'+req.socket?.remoteAddress,150,minute))return wait();
+  if(!id)return action==='code'?generic():nope();
+  const k=path(id),{rec,rev}=await load(k);
+  if(action==='code'){
+   const purpose=input.purpose;
+   if(!['otp','reset'].includes(purpose)||id.provider!==(purpose==='reset'?'password':'otp')||!deliver)return generic();
+   if(rec.sent>clock()-minute||!await limit('mail/'+k,5,15*minute))return generic();
+   const code=String(randomInt(10000000,100000000));
+   rec.sent=clock();rec.challenge={purpose,value:mac(k+'/'+purpose+'/'+code),expires:clock()+10*minute,tries:0};
+   await put(k,rec,rev);
+   try{await deliver({to:[email],subject:purpose==='reset'?'Staff Acknowledgments password setup or reset':'Staff Acknowledgments sign-in code',
+    text:'Your '+(purpose==='reset'?'password setup or reset':'sign-in')+' code is '+code+'. It expires in 10 minutes. Do not share it. If you did not request this, ignore this email.'})}
+   catch{console.error('Authentication email was not confirmed.')}
+   return generic()
+  }
+  if(action==='enrol'){
+   if(rec.factor)return send(200,{enrolled:true});
+   const seed=randomBytes(20),backup=randomBytes(16).toString('hex'),ticket=seal(key,'factor-setup',{backup,seed:seed.toString('hex'),account:k,issued:id.issued,expires:clock()+10*minute});
+   const secret=encode32(seed);
+   return send(200,{secret,ticket,backup,label:mac(k).slice(0,10)});
+  }
+  if(!await limit((factor?'factor/':'attempt/')+k,8,15*minute))return wait();
+  const code=String(input.code||'').trim();
+  if(action==='factor'){
+   const setup=unseal(key,'factor-setup',input.ticket);
+   const stored=unseal(vaultKey,k,rec.factor);
+   if(!rec.factor&&(setup?.account!==k||setup.issued!==id.issued)||rec.factor&&!stored)return nope();
+   const seed=Buffer.from((stored||setup).seed,'hex');
+   const step=Math.floor(clock()/30000);
+   const match=[step,step-1,step+1].find(n=>n>(rec.step||0)&&same(Buffer.from(code),Buffer.from(authenticator(seed,n))));
+   if(!match){
+    if(!rec.recovery||!same(Buffer.from(rec.recovery),Buffer.from(mac(k+'/backup/'+code))))return nope();
+    delete rec.factor;delete rec.recovery;delete rec.step;
+    await put(k,rec,rev);
+    return send(200,{reenrol:true});
+   }
+   if(!rec.factor)rec.recovery=mac(k+'/backup/'+setup.backup);
+   rec.step=match;rec.factor||=seal(vaultKey,k,{seed:seed.toString('hex'),expires:sealUntil});
+   await put(k,rec,rev);
+   return send(200,{ok:true},{'Set-Cookie':outCookie({...raw(req),mfa:true})});
+  }
+  if(id.provider!==(action==='otp'?'otp':'password'))return nope();
+  if(action==='otp'||action==='reset'){
+   const c=rec.challenge;
+   if(!c||c.purpose!==action||c.expires<=clock()||c.tries>=5)return nope();
+   if(!same(Buffer.from(c.value),Buffer.from(mac(k+'/'+action+'/'+code)))){
+    c.tries++;await put(k,rec,rev);return nope();
+   }
+   delete rec.challenge;
+  }
+  if(action==='password'||action==='reset'){
+   const password=input.password;
+   if(typeof password!=='string'||password.length<15||password.length>256)return send(400,{error:'Use a password of 15 to 256 characters.'});
+   if(action==='password'&&!rec.hash)return nope();
+   if(busy>=2)return wait();
+   busy++;
+   try{
+    const salt=action==='reset'?random():rec.salt;
+    const result=await passwordHash(password,salt);
+    if(action==='reset'){
+     rec.salt=salt;rec.hash=result.toString('hex');rec.version=random();
+     await put(k,rec,rev);return send(200,{message:'Password saved. Sign in with the new password.'});
+    }
+    if(!same(result,Buffer.from(rec.hash,'hex')))return nope();
+   }finally{busy--}
+  }
+  rec.version||=random();const issued=Math.max(clock(),(rec.revoked||0)+1);
+  await put(k,rec,rev);
+  const session={...id,issued,version:rec.version,expires:issued+ttl*1000,...(input.verify?{fresh:issued}:{})};
+  return send(200,{ok:true},{'Set-Cookie':outCookie(session)});
+ }
+ async function verifyStorage(){
+  const k='hybrid-key-id',marker=mac('Staff Acknowledgments authentication storage');
+  const {rec,rev}=await load(k);
+  if(!rev)await put(k,{marker},null);
+  else if(rec.marker!==marker)throw Error('Authentication storage key mismatch.');
+ }
+ async function revoke(org,p){
+  const k=path({tenantId:'local-'+org.id,objectId:p.localId});
+  const {rec,rev}=await load(k);
+  rec.version=random();delete rec.challenge;
+  await put(k,rec,rev);
+ }
+ return {identify,route,revoke,verifyStorage,hasEntra:!!entra};
+}

@@ -186,3 +186,51 @@ dialog{box-shadow:0 20px 90px #102f4833}
 :root{accent-color:var(--accent)}
 #reportMetrics progress,#overviewRows progress{accent-color:#09846d}
 #overviewRows progress::-moz-progress-bar{background:#09846d}
+
+#ccCounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin:20px 0}
+#ccCounts button{text-align:left;background:#f0f7ff;color:#145489;padding:14px}
+#ccCounts strong{display:block;font-size:26px;margin-top:6px}
+#ccCounts button:nth-child(2){background:#e3f8ef;color:#076749}
+#ccCounts button:nth-child(n+4){background:#fff4e8;color:#93400d}
+#ccBars button{display:grid;width:100%;grid-template-columns:1fr 2fr 1fr;align-items:center;text-align:left;margin:6px 0;gap:12px}
+#ccBars progress{width:100%;accent-color:#058567}
+#ccBars span{text-align:right}#centre small,#contacts small{display:block;color:#47647c;overflow-wrap:anywhere;margin:5px 0}
+#ccGaps{border-left:3px solid #0f84bc;padding:10px;background:#edf7ff}
+#verification{padding:12px 20px;background:#eff8ff}#reader:has(#verification:not([hidden])) #pages{height:34vh}
+#contacts label,#quiz label,#upload details label{margin:10px 0;display:grid;gap:5px}
+
+#ivStats,#ivSummary{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:16px 0}
+#ivStats div,#ivSummary details,#ivConfig{background:#eef6ff;color:#134571;border-radius:12px;padding:14px;font-size:14px}
+#ivStats div:nth-child(4),#ivStats div:last-child{background:#e0f7ee;color:#086148}
+#ivStats strong{display:block;margin-top:6px;font-size:24px}
+#ivForm label,#invites .actions label{margin:10px 0}
+#ivConfig summary,#ivSummary summary{cursor:pointer;font-weight:600}
+#ivRows small{display:block;color:#466079;overflow-wrap:anywhere;margin:4px 0}
+#ivRows button{margin:2px}#ivRows input{width:18px;height:18px}
+#ivDialog{padding:22px}#ivList{max-height:45vh;overflow:auto;line-height:1.8}
+#ivMessage{color:#0a6753;font-weight:600}#invites table{min-width:800px}
+
+#evStats,.evGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:18px 0}
+#evStats div{border-radius:12px;background:#eff6ff;color:#174e7a;padding:15px}
+#evStats div:nth-child(2){background:#e1f7ef;color:#076449}
+#evStats div:nth-child(n+4){background:#fff4e6;color:#873c15}
+#evStats strong{display:block;font-size:26px}
+#evidence label:not(.check){display:grid;min-width:0;gap:6px}
+#evidence select,#evidence input:not([type=checkbox]){min-width:0;width:100%}
+#evidence details{border-top:1px solid #d3e2ed;margin-top:12px;padding:14px 0}
+#evidence summary{font-weight:650;cursor:pointer;color:#154e75;margin-bottom:10px}
+#evDownload{padding:15px;background:#f4f9fd;border-radius:12px}
+#evDownload .actions{margin:8px 0}
+#evRows small{display:block;color:#53697b}
+#evRows td:last-child{font-family:monospace;overflow-wrap:anywhere}
+#evNote{color:#106358;font-weight:600}
+#evTrail,#evidence table{overflow-wrap:anywhere}
+#evTrail{max-height:430px;overflow:auto;line-height:1.7}
+#evidence table{min-width:680px}
+
+#evResult,#evRows p{overflow-wrap:anywhere;white-space:pre-wrap}#evRows details{min-width:180px}
+
+#signPanel{border-top:4px solid #087b64;grid-column:1/-1}
+#signPolicy .check{display:inline-flex;margin:8px 20px 8px 0;gap:8px}
+#signOrg,#methodInfo{overflow-wrap:anywhere;color:#135781}
+#signPanel button{margin:6px 0}#methodInfo{display:block;margin:8px 0}

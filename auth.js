@@ -1,5 +1,4 @@
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
-import * as oidc from 'openid-client';
 import {directoryId} from './records.js';
 
 const sessionCookie = '__Host-ack-session';
@@ -50,7 +49,7 @@ function page(response, status, content) {
   response.end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Staff Acknowledgments</title><link rel="stylesheet" href="/styles.css"><main><div class="panel section-head">' + content + '</div></main></html>');
 }
 
-export function entraAuthentication(env, client = oidc) {
+export function entraAuthentication(env, client) {
   const origin = new URL(env.APP_ORIGIN);
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/' || origin.username || origin.password) throw new Error('APP_ORIGIN must be the final HTTPS origin.');
   if (!directoryId(env.ENTRA_CLIENT_ID) || !env.ENTRA_CLIENT_SECRET || !/^[0-9a-f]{64}$/i.test(env.SESSION_KEY || '')) throw new Error('Entra client credentials and a 32-byte hex SESSION_KEY are required.');
@@ -73,7 +72,7 @@ export function entraAuthentication(env, client = oidc) {
     identify(request) {
       const session = unseal(key, sessionCookie, cookie(request, sessionCookie));
       if (!session || !allowed.has(session.tenantId) || !directoryId(session.objectId)) return null;
-      return {tenantId: session.tenantId, objectId: session.objectId};
+      return {tenantId: session.tenantId, objectId: session.objectId,issued:session.issued,...(session.fresh?{fresh:session.fresh}:{})};
     },
     async route(request, response, url) {
       if (url.pathname === '/auth/logout' && request.method === 'POST') {
@@ -93,11 +92,11 @@ export function entraAuthentication(env, client = oidc) {
         const state = client.randomState();
         const nonce = client.randomNonce();
         const target = client.buildAuthorizationUrl(config, {
-          redirect_uri: callback.href, scope: 'openid profile', response_type: 'code',
+          ...(url.searchParams.has('verify')?{prompt:'login'}:{}),redirect_uri: callback.href, scope: 'openid profile', response_type: 'code',
           code_challenge: await client.calculatePKCECodeChallenge(verifier), code_challenge_method: 'S256', state, nonce
         });
         return redirect(response, target.href, [setCookie(loginCookie,
-          seal(key, loginCookie, {tenant, verifier, state, nonce, expires: Date.now() + loginLifetime * 1000}), loginLifetime)]);
+          seal(key, loginCookie, {verify:url.searchParams.has('verify'),tenant, verifier, state, nonce, expires: Date.now() + loginLifetime * 1000}), loginLifetime)]);
       }
       if (url.pathname === '/auth/callback' && request.method === 'GET') {
         const login = unseal(key, loginCookie, cookie(request, loginCookie));
@@ -111,7 +110,7 @@ export function entraAuthentication(env, client = oidc) {
           });
           const claims = tokens.claims();
           if (!directoryId(claims?.tid) || claims.tid.toLowerCase() !== login.tenant || !directoryId(claims.oid)) throw new Error('Invalid tenant or user identity.');
-          const session = {tenantId: login.tenant, objectId: claims.oid.toLowerCase(), expires: Date.now() + sessionLifetime * 1000};
+          const session = {issued:Date.now(),...(login.verify?{fresh:Date.now()}:{}),tenantId: login.tenant, objectId: claims.oid.toLowerCase(), expires: Date.now() + sessionLifetime * 1000};
           return redirect(response, '/', [clearLogin, setCookie(sessionCookie, seal(key, sessionCookie, session), sessionLifetime)]);
         } catch {
           return redirect(response, '/auth/failed', [clearLogin]);
@@ -121,3 +120,5 @@ export function entraAuthentication(env, client = oidc) {
     }
   };
 }
+
+export {seal,unseal,cookie,setCookie,sessionCookie,redirect};
