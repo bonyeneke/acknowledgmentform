@@ -24,6 +24,7 @@ async function run(fn){
 }
 function mode(){
  const m=$('mode').value;
+ $('send').textContent='Send email code';
  $('mail').hidden=m==='password';$('code').required=m!=='password';
  $('pwd').hidden=m==='otp';$('password').disabled=m==='otp';$('password').required=m!=='otp';
  $('password').autocomplete=m==='reset'?'new-password':'current-password';
@@ -34,7 +35,11 @@ function mode(){
 }
 const credentials=()=>({org:$('org').value.trim(),email:$('email').value.trim()});
 $('mode').onchange=mode;
-$('forgot').onclick=()=>{$('mode').value='reset';mode()};
+$('forgot').onclick=()=>{
+ $('mode').value='reset';mode();
+ $('send').textContent='Resend reset code';
+ $('send').click();
+};
 $('send').onclick=()=>run(async()=>{
  if(!$('email').reportValidity()){$('result').textContent='Enter your work email.';return}
  $('result').textContent=(await post('code',{...credentials(),purpose:$('mode').value})).message;
@@ -78,7 +83,27 @@ if(params.has('factor')){
   $('title').textContent=invited?'Sign in to your organisation':'Use organisation code';
   $('intro').textContent=invited?'Enter the email from your invitation.':'Enter your work email and the code from your invitation.';
  }
+ const firstTitle=$('title').textContent,firstIntro=$('intro').textContent;
+ function restoreStart(){
+  for(const id of ['login','verifyEmail','choices','links'])$(id).hidden=true;
+  $('choices').replaceChildren();
+  $('start').hidden=false;$('email').readOnly=false;
+  $('org').value=invited?params.get('org'):'';
+  for(const id of ['password','code','selection'])$(id).value='';
+  $('microsoft').hidden=!options.entra||!!invited;
+  $('title').textContent=firstTitle;$('intro').textContent=firstIntro;
+  $('back').hidden=!manual&&!invited;
+  $('result').textContent='';$('email').focus();
+ }
+ window.addEventListener('popstate',()=>{if(!history.state?.signInStep)restoreStart()});
+ $('back').onclick=e=>{
+  if(!$('start').hidden)return;
+  e.preventDefault();
+  if(history.state?.signInStep)history.back();else restoreStart();
+ };
  function step(id,title){
+  if(!$('start').hidden&&!history.state?.signInStep)history.pushState({signInStep:true},'');
+
   for(const name of ['start','verifyEmail','choices','login'])$(name).hidden=name!==id;
   $('links').hidden=manual;
   $('fallback').textContent='Use another organisation';
@@ -117,7 +142,9 @@ if(params.has('factor')){
   $('mode').parentElement.hidden=!manual;
   mode();
   if(wanted!=='auto'&&(wanted==='password')!==(row.provider==='password')){
-   $('result').textContent='Use the assigned method shown here, or check your email address.';
+   $('result').textContent=row.provider==='password'
+    ? 'Enter your password. For first access or a forgotten password, select Set or reset password to request a code.'
+    : 'Select Send email code to continue with a one-time code.';
    return;
   }
   if(row.provider==='otp'){

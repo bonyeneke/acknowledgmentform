@@ -130,7 +130,7 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
 
   const nope=()=>send(401,{error:'Sign-in failed. Check the organisation, method and credentials or request a new code.'});
   const wait=()=>send(429,{error:'Too many attempts. Please try again later.'});
-  const generic=()=>send(200,{message:input.delivery==='link'?'If eligible, you will receive a sign-in link valid for 10 minutes.':'If the account is eligible, a code will arrive by email. It expires in 10 minutes.'});
+  const generic=()=>send(200,{message:input.delivery==='link'?'If eligible, you will receive a sign-in link valid for 10 minutes.':'If eligible, check your inbox and spam for an eight-digit code. It expires in 10 minutes. Wait one minute before resending.'});
   if(!await limit('network/'+req.socket?.remoteAddress,150,minute))return wait();
   if(action==='otp'&&input.ticket&&(!link||link.email!==email))return nope();
   if(action==='discover')return discover(email,input,send);
@@ -140,12 +140,16 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
    if(rows.length===1)selected=rows[0].org;
   }
   const id=factor?await identify(req):selected?await find(selected,email):null;
-  if(!id)return action==='code'?generic():nope();
+  if(!id){
+   if(action==='code')console.info('[auth-mail] No eligible account. Check configured email and organisation.');
+   return action==='code'?generic():nope();
+  }
+  const mailStatus=reason=>{console.info('[auth-mail]',reason);return generic()};
   const k=path(id),{rec,rev}=await load(k);
   if(action==='code'){
    const purpose=input.purpose;
-   if(!['otp','reset'].includes(purpose)||id.provider!==(purpose==='reset'?'password':'otp')||!deliver)return generic();
-   if(rec.sent>clock()-minute||!await limit('mail/'+k,5,15*minute))return generic();
+   if(!['otp','reset'].includes(purpose)||id.provider!==(purpose==='reset'?'password':'otp')||!deliver)return mailStatus('Method unavailable or mail disabled');
+   if(rec.sent>clock()-minute||!await limit('mail/'+k,5,15*minute))return mailStatus('Rate limited: one per minute and five per 15 minutes');
    const code=String(randomInt(10000000,100000000));
    rec.sent=clock();rec.challenge={purpose,value:mac(k+'/'+purpose+'/'+code),expires:clock()+10*minute,tries:0};
    await put(k,rec,rev);
@@ -155,7 +159,11 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
     'Your '+subject+' code is '+code+'.';
    try{await deliver({to:[email],subject:'Staff Acknowledgments '+subject+(byLink||purpose==='reset'?'':' code'),
     text:text+'\nIt expires in 10 minutes. Do not share it. If you did not request this, ignore this email.'})}
-   catch{console.error('Authentication email was not confirmed.')}
+   catch(error){
+    const reason=/^(HTTP [0-9]{3}|Unconfirmed)$/.test(error.message)?error.message:'Gateway unavailable or timed out';
+    return mailStatus('Delivery unconfirmed: '+reason);
+   }
+   console.info('[auth-mail]',purpose,'accepted by gateway');
    return generic()
   }
   if(action==='enrol'){
