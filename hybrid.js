@@ -236,5 +236,20 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   rec.version=random();delete rec.challenge;
   await put(k,rec,rev);
  }
- return {identify,route,revoke,verifyStorage,hasEntra:!!entra};
+ const localKey=(o,p)=>path({tenantId:'local-'+o.id,objectId:p.localId});
+ async function enrolled(o,p){
+  const k=local(p)?localKey(o,p):path({tenantId:p.entra.tenantId.toLowerCase(),objectId:p.entra.objectId.toLowerCase()});
+  return !!unseal(vaultKey,k,(await load(k)).rec.factor);
+ }
+ async function confirm(id,code){
+  const k=path(id);
+  if(!id.mfa||!await limit('factor/'+k,8,15*minute))return false;
+  const {rec,rev}=await load(k),stored=unseal(vaultKey,k,rec.factor);
+  if(!stored||typeof code!=='string'||!/^\d{6}$/.test(code))return false;
+  const step=Math.floor(clock()/30000);
+  const match=[step,step-1,step+1].find(n=>n>(rec.step||0)&&same(Buffer.from(code),Buffer.from(authenticator(Buffer.from(stored.seed,'hex'),n))));
+  if(!match)return false;
+  rec.step=match;await put(k,rec,rev);return true;
+ }
+ return {identify,route,revoke,verifyStorage,hasEntra:!!entra,localKey,enrolled,confirm};
 }

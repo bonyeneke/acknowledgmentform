@@ -125,7 +125,7 @@ function save(message) {
       session.revision = result.revision;
       if(session.owner) {
         const fresh=await (await api('/session')).json();
-        session.memberships=fresh.memberships;
+        session.memberships=fresh.memberships;session.directory=fresh.directory;
         currentStaff=membership().staffId||'';
         $('switchView').hidden=!currentStaff;
         render();
@@ -438,7 +438,7 @@ $('evForm').onsubmit=e=>{
 
 const adminNavigation = Array.from(document.querySelectorAll('.admin-nav button[aria-controls]'));
 function grants(){return membership().grants || [];}
-function roleLabel(){return currentRole()==='owner'?'Application Owner':labels(membership().roles||['staff']);}
+function roleLabel(){return membership().organizationOwner?'Organization Owner':currentRole()==='owner'?'Application Owner':labels(membership().roles||['staff']);}
 function currentRole() { return membership().role; }
 function canOpenSection(section) {
   return canVisit(currentRole(),section,grants());
@@ -635,53 +635,74 @@ function render() {
   }) : [node('li', 'No notifications recorded yet.')]));
 }
 
-function renderOrganizations() {
-  $('organizationList').replaceChildren(...(session.owner ? organizations : []).map((organization) => {
-    const card = node('div', '', 'card');
-    const details = node('div');
-    const settings = notificationSettings(organization);
-    const recipients = declineRecipients(organization);
-    details.append(node('strong', organization.name), node('small', organization.staff.length + ' staff' + (organization.removed ? ' · Removed' : '')),
-      node('small', 'Reminders ' + cadence(settings) + ' · ' + (recipients.length ? recipients.length + ' decline recipient(s)' : 'Admin notification log')));
-    const actions = node('div', '', 'actions');
-    const edit = node('button', 'Edit name');
-    edit.setAttribute('aria-label', 'Edit name of ' + organization.name);
-    edit.onclick = () => openOrganizationForm(organization);
-    const toggle = node('button', organization.removed ? 'Restore' : 'Remove');
-    toggle.setAttribute('aria-label', toggle.textContent + ' ' + organization.name);
-    toggle.onclick = () => {
-      if (organization.removed) {
-        delete organization.removed;
-        switchOrganization(organization, 'Restored ' + organization.name + '.');
-      } else {
-        organization.removed = Date.now();
-        const message = 'Removed ' + organization.name + ' from the switcher.';
-        if (data === organization) switchOrganization(availableOrganizations()[0] || emptyOrganization, message);
-        else save(message);
-      }
-    };
-    const viewStaff = node('button', 'View staff');
-    viewStaff.setAttribute('aria-label', 'View roster for ' + organization.name);
-    viewStaff.onclick = () => {
-      switchOrganization(organization, 'Viewing staff for ' + organization.name + '.');
-      showAdminSection('staffRoster');
-      $('rosterTitle').focus();
-    };
-    const settingsButton = node('button', 'Settings');
-    settingsButton.setAttribute('aria-label', 'Settings for ' + organization.name);
-    settingsButton.onclick = () => {
-      if (data !== organization) switchOrganization(organization, 'Switched to ' + organization.name + '.');
-      showAdminSection('adminSettings');
-      $('settingsHeading').focus();
-    };
-    details.append(node('small', organization.entraSettings ? 'Entra IDs saved · live connection pending' : 'Entra IDs unset'));
-    if (!organization.removed) actions.append(viewStaff, settingsButton);
-    actions.append(edit, toggle);
-    card.append(details, actions);
-    return card;
-  }));
+const lifeLabels={suspend:'Suspend',archive:'Archive',delete:'Schedule deletion',restore:'Restore',leave:'Transfer and leave'};
+function reviewAction(row,org,action){
+ const dialog=$('lifeDialog'),form=$('lifeForm'),leaving=action==='leave',sensitive=leaving||action==='delete';
+ form.reset();
+ $('lifeTitle').textContent=lifeLabels[action]+' · '+row.name;
+ $('lifeText').textContent={
+  suspend:'Pause access, invitations and reminders until you restore this organization.',
+  archive:'Close this workspace and retain its records. Restore it to resume access and reminders.',
+  restore:'Reactivate the workspace and resume staff access and scheduled messages. Any pending deletion will be cancelled.',
+  delete:'Access stops immediately. After 30 days the app will permanently erase this workspace, its files, responses, audit records and local credentials. External copies and database backups are separate. Restore before the deadline to cancel.',
+  leave:'Transfer ownership to an enabled administrator who has enrolled an authenticator. You will lose workspace access. You will retain platform controls, including suspension and deletion.'
+ }[action];
+ $('lifeNext').replaceChildren(new Option('Select an administrator',''));
+ if(leaving)for(const p of org.staff){
+  if(assigned(p).includes('admin')&&p.entraVerified&&!p.disabled&&p.active!==false&&p.id!==session.memberships[row.id]?.staffId)
+   $('lifeNext').append(new Option(p.name+' · '+p.email,p.id));
+ }
+ $('lifeNext').required=leaving;$('lifeOwner').hidden=!leaving;
+ $('lifeChecks').hidden=!sensitive;
+ $('lifeConfirm').required=$('lifeCode').required=sensitive;
+ $('lifeNotice').textContent=leaving?'I have confirmed the transfer with the new owner.':'I have reviewed retention obligations and confirmed that no hold prevents deletion.';
+ $('lifeError').textContent=leaving&&$('lifeNext').options.length===1?'Add and enable another administrator before leaving.':'';
+ $('lifeSubmit').textContent=lifeLabels[action];
+ $('lifeSubmit').disabled=leaving&&$('lifeNext').options.length===1;
+ $('lifeSubmit').className=sensitive?'lifeDanger':'primary';
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  $('lifeSubmit').disabled=true;
+  try{
+   await saveQueue;
+   if(saveFailed)throw Error('Reload before continuing.');
+   await api('/admin/lifecycle',{method:'POST',body:JSON.stringify({id:row.id,revision:session.revision,action,name:$('lifeName').value,
+    successor:$('lifeNext').value,confirmation:$('lifeConfirm').checked,code:$('lifeCode').value})});
+   location.hash='organizations';location.reload();
+  }catch(error){$('lifeError').textContent=error.message;$('lifeSubmit').disabled=false;$('lifeCode').value=''}
+ };
+ dialog.showModal();
 }
-
+function renderOrganizations(){
+ if(!session.owner)return;
+ const rows=(session.directory||[]).map(r=>{
+  const o=organizations.find(x=>x.id===r.id);
+  return o?{...r,name:o.name,count:o.staff.length}:r;
+ });
+ for(const o of organizations)if(!rows.some(r=>r.id===o.id))rows.push({id:o.id,name:o.name,count:o.staff.length,status:'active'});
+ $('lifeStats').replaceChildren(...[['Organizations',rows.length],['Staff memberships',rows.reduce((n,r)=>n+r.count,0)],['Active',rows.filter(r=>r.status==='active').length],['Pending deletion',rows.filter(r=>r.status==='pending').length]].map(([label,n])=>{
+  const box=node('div');box.append(node('strong',String(n)),node('small',label));return box;
+ }));
+ $('organizationList').replaceChildren(...rows.map(row=>{
+  const org=organizations.find(o=>o.id===row.id),card=node('div','','card'),details=node('div'),actions=node('div','','actions');
+  const status={active:'Active',suspended:'Suspended',archived:'Archived',pending:'Pending deletion'}[row.status];
+  details.append(node('strong',row.name),node('small',status+' · '+row.count+' staff'+(row.left?' · No workspace membership':'')));
+  if(row.due)details.append(node('small','Deletion scheduled for '+new Date(row.due).toLocaleString(),'lifeWarning'));
+  const button=(text,fn)=>{const b=node('button',text);b.type='button';b.onclick=fn;b.setAttribute('aria-label',text+' '+row.name);actions.append(b);return b};
+  if(org){
+   details.append(node('small','Reminders '+cadence(notificationSettings(org))));
+   button('View staff',()=>{switchOrganization(org,'Viewing '+org.name);showAdminSection('staffRoster')});
+   button('Settings',()=>{if(data!==org)switchOrganization(org,'Viewing '+org.name);showAdminSection('adminSettings')});
+   button('Edit name',()=>openOrganizationForm(org));
+  }
+  const options={active:['suspend','archive',...(org?['leave']:[]),'delete'],suspended:['restore','archive','delete'],archived:['restore','delete'],pending:['restore']};
+  for(const action of options[row.status]){
+   const b=button(lifeLabels[action],()=>reviewAction(row,org,action));
+   if(action==='delete')b.className='lifeDanger';
+  }
+  card.append(details,actions);return card;
+ }));
+}
 function hasSavedEntraSettings() {
   const settings = data.entraSettings;
   return Boolean(settings && settings.tenantId === $('entraTenant').value.trim().toLowerCase() &&
@@ -1965,3 +1986,5 @@ document.querySelectorAll('[data-close]').forEach((button) => {
 });
 loadOrganizationSettings();
 view();
+
+if(session.owner&&(!data.id||location.hash==='#organizations'))showAdminSection('adminOrganizations');

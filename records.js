@@ -22,7 +22,8 @@ export function accessFor(state, identity, ownerIdentity) {
   const owner = identity.bootstrap===true||(!identity.local&&sameIdentity(identity, ownerIdentity));
   const memberships = Object.create(null);
   for (const organization of state.organizations) {
-    if (organization.removed && !owner) continue;
+    const successor=state.controls?.['o'+organization.id]?.successor;
+    if (organization.removed || (owner&&successor)) continue;
     if (owner) {
       const linked = organization.staff.find(p=>sameIdentity(p.entra,identity));
       memberships[organization.id] = {role:'owner',roles:['owner'],grants:rights(['owner'],organization),staffId:linked?.id};
@@ -34,7 +35,7 @@ export function accessFor(state, identity, ownerIdentity) {
     if (person) {
       const ids=assigned(person);
       const protectedId=organization.staff.find(p=>sameIdentity(p.entra,ownerIdentity))?.id;
-      memberships[organization.id]={role:ids.includes('admin')?'admin':ids[0], roles:ids, grants:rights(ids,organization), staffId:person.id, ...(ids.includes("admin")?{protectedId}:{})};
+      memberships[organization.id]={organizationOwner:person.id===successor,role:ids.includes('admin')?'admin':ids[0], roles:ids, grants:rights(ids,organization), staffId:person.id, ...(ids.includes("admin")?{protectedId}:{})};
     }
   }
   return {owner, memberships};

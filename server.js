@@ -1,3 +1,4 @@
+import {change,cleanOrganizations,control,overview,protect,protectOwners} from './lifecycle.js';
 import {changes,log,evidence,delegated,purge} from './audit.js';
 import {invitations} from './invitations.js';
 import {ordinary} from './public/roles.js';
@@ -135,6 +136,11 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         const g=access.memberships[o.id];return g&&(g.grants.length||delegated(state,o,g));
       });
       if(security&&(privileged||identity.provider==='password')&&!identity.mfa)return send(response,428,{error:'Authenticator verification required.'});
+      if(method==='POST'&&pathname==='/api/admin/lifecycle'){
+        if(!access.owner||!identity.mfa||!security)return send(response,403,{error:'Platform owner verification required.'});
+        await change({state,revision,identity,security,storage,input:await jsonBody(request,4096),access});
+        return send(response,200,{ok:true});
+      }
       const routeAudit=pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/evidence$/i);
       if(routeAudit&&method==='POST'){
         const o=state.organizations.find(o=>o.id===routeAudit[1]&&!o.removed),g=o&&access.memberships[o.id];
@@ -149,7 +155,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
           const person=org.staff.find(p=>p.id===access.memberships[org.id]?.staffId);
           if(person&&identity.issued&&!org.removed)await activation.login(org,person,identity.issued,identity.local?methods[identity.provider]:'Microsoft Entra ID',identity.mfa===true);
         }
-        return send(response, 200, {revision, hasEntra:security?.hasEntra??true, provider:identity.provider||"entra",org:identity.org,tenantId:identity.tenantId, ...(identity.fresh?{fresh:identity.fresh}:{}), ...access, organizations: projectState(state, access, ownerIdentity)});
+        return send(response, 200, {revision, hasEntra:security?.hasEntra??true, provider:identity.provider||"entra",org:identity.org,tenantId:identity.tenantId, ...(identity.fresh?{fresh:identity.fresh}:{}), ...access,...(access.owner?{directory:overview(state)}:{}), organizations: projectState(state, access, ownerIdentity)});
       }
       if (method === 'PUT' && pathname === '/api/admin/organizations') {
         if (!access.owner && !Object.values(access.memberships).some(g => g.grants.includes('directory') || g.grants.includes('publish'))) {
@@ -157,7 +163,9 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         }
         const input = await jsonBody(request);
         if (input.revision !== revision) throw new Conflict('Records changed since this page loaded. Reload before saving.');
+        protect(state,input.organizations,access);
         const organizations = mergeAdminChanges(state.organizations, input.organizations, access, ownerIdentity);
+        protectOwners(state,organizations);
         const old = new Set(state.organizations.flatMap((organization) => organization.docs.map((document) => fileKey(organization.id, document.id))));
         for (const organization of organizations) {
           for (const document of organization.docs) {
@@ -172,7 +180,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
 
       if (method === 'POST' && pathname === '/api/admin/migration') {
         if (!access.owner) return send(response, 403, {error: 'Only the application owner can import a migration backup.'});
-        if (state.organizations.length) throw new Conflict('Migration import is available only before creating organization records.');
+        if (state.organizations.length||state.retired) throw new Conflict('Migration import is available only before creating organization records.');
         const input = await jsonBody(request, migrateLimit);
         const organizations = decodeBackup(input);
         for (const item of input.attachments) {
@@ -227,6 +235,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         if (data.revision !== revision) throw new Conflict('Records changed since this page loaded. Reload before saving.');
         const staff = organization.staff.find((item) => item.id === id);
         if (!staff || typeof data.enabled !== 'boolean') throw new BadRequest('Select an existing staff member and sign-in status.');
+        if(control(state,orgId).successor===id&&!data.enabled)throw new BadRequest('The organization owner must remain enabled.');
         if (!access.owner && protectedAccount(staff)) return send(response,403,{error:'Protected owner account.'});
         if (!admin && (!ordinary(staff) || (!staff.entra&&!local(staff)) || staff.id === grant.staffId)) {
           return send(response,403,{error:'IT access is limited to linked staff and partners.'});
@@ -330,6 +339,8 @@ async function start() {
     const mail=env.ACK_EMAIL_ENABLED==='false'?null:notifications({storage,origin:new URL(env.APP_ORIGIN).origin});
     const security=hybrid({env:{...env,LOCAL_OWNER_EMAIL:standalone?env.LOCAL_OWNER_EMAIL:undefined},storage,deliver:mail?gateway:null,entra});
     await security.verifyStorage();
+    const retire=()=>cleanOrganizations(storage,security).catch(()=>console.error('Organization cleanup deferred'));
+    void retire();setInterval(retire,3600000).unref();
     mail?.start();
     const clean=()=>purge(storage).catch(()=>console.error('Evidence cleanup deferred'));
     void clean();setInterval(clean,3600000).unref();

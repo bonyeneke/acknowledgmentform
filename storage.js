@@ -1,4 +1,4 @@
-import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
+import {rm,mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {dirname, resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 
@@ -19,7 +19,7 @@ export function testStorage(directory) {
   };
   return {
     read,
-    write(key, bytes, revision) {
+    write(key, bytes, revision, cleanup) {
       const operation = pending.then(async () => {
         const existing = await read(key);
         if ((existing?.revision || null) !== revision) throw new Conflict('The record changed. Reload and try again.');
@@ -29,6 +29,7 @@ export function testStorage(directory) {
         await mkdir(dirname(path), {recursive: true});
         await writeFile(temporary, JSON.stringify({revision: next, bytes: Buffer.from(bytes).toString('base64')}));
         await rename(temporary, path);
+        if(cleanup)for(const k of [...cleanup.keys,...cleanup.prefixes])await rm(pathFor(k),{recursive:true,force:true});
         return next;
       });
       pending = operation.catch(() => {});

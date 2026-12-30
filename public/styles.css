@@ -234,3 +234,14 @@ dialog{box-shadow:0 20px 90px #102f4833}
 #signPolicy .check{display:inline-flex;margin:8px 20px 8px 0;gap:8px}
 #signOrg,#methodInfo{overflow-wrap:anywhere;color:#135781}
 #signPanel button{margin:6px 0}#methodInfo{display:block;margin:8px 0}
+#lifeStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;margin:20px 0}
+#lifeStats div{background:#eef7fa;border-radius:12px;padding:16px}
+#lifeStats strong{display:block;font-size:1.55rem;color:#105374}
+#lifeDialog{max-width:510px}
+#lifeForm{padding:24px}
+#lifeForm label{margin:16px 0;display:block}
+#lifeForm input:not([type=checkbox]),#lifeForm select{display:block;width:100%;margin-top:6px}
+#lifeError,.lifeWarning,button.lifeDanger{color:#a2252a}
+button.lifeDanger{border-color:#e3b2b2;background:#fff7f6}
+#organizationList .card{flex-wrap:wrap;gap:14px}
+#organizationList .actions{flex-wrap:wrap;flex-shrink:1}

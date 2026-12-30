@@ -25,7 +25,7 @@ export async function mysqlStorage(env) {
       if (!rows.length) return null;
       return {revision: rows[0].revision, bytes: Buffer.concat(rows.map((row) => row.payload).filter(Boolean))};
     },
-    async write(key, bytes, revision) {
+    async write(key, bytes, revision, cleanup) {
       const connection = await pool.getConnection();
       const next = randomUUID();
       try {
@@ -41,6 +41,10 @@ export async function mysqlStorage(env) {
         for (let offset = 0, index = 0; offset < bytes.length; offset += chunkSize, index += 1) {
           await connection.execute('INSERT INTO ack_record_chunks(record_key, chunk_index, payload) VALUES (?, ?, ?)',
             [key, index, bytes.subarray(offset, offset + chunkSize)]);
+        }
+        if(cleanup&&key==='state.json'){
+          for(const record of cleanup.keys)await connection.execute('DELETE FROM ack_records WHERE record_key = ?', [record]);
+          for(const prefix of cleanup.prefixes)await connection.execute('DELETE FROM ack_records WHERE record_key LIKE ?', [prefix+'%']);
         }
         await connection.commit();
         return next;

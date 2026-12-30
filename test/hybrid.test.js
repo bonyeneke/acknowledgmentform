@@ -31,7 +31,7 @@ async function setup(t){
   assert.equal((await call('/auth/code',{...person,purpose})).status,200);
   return messages.at(-1).text.match(/code is (\d{8})/)[1];
  };
- return {o,storage,messages,call,mail,save,code,advance:ms=>now+=ms,time:()=>now};
+ return {o,storage,security,messages,call,mail,save,code,advance:ms=>now+=ms,time:()=>now};
 }
 const otp={org:'firm',email:'otp@example.org'},pw={org:'firm',email:'password@example.org'},password='Test-only fixture passphrase 48389';
 test('Local password setup, reset, old sessions, external origin and reauthentication',async t=>{
@@ -184,4 +184,81 @@ test('New passwords require 8 characters, a letter and a number',async t=>{
  assert.equal(login.status,200);
  assert.equal((await f.call('/api/session',null,login.cookie)).status,428);
  assert.equal((await f.call('/auth/factor',{code:'invalid'},login.cookie)).status,401);
+});
+
+import {cleanOrganizations} from '../lifecycle.js';
+async function enrolledLogin(f,person){
+ const code=await f.code(person,'reset');
+ await f.call('/auth/reset',{...person,password,code});
+ const user=await f.call('/auth/password',{...person,password});
+ const {data:{secret,ticket}}=await f.call('/auth/enrol',{},user.cookie);
+ const bits=Array.from(secret,c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
+ const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));
+ const fresh=()=>authenticator(key,Math.floor(f.time()/30000));
+ const result=await f.call('/auth/factor',{ticket,code:fresh()},user.cookie);
+ assert.equal(result.status,200);
+ const session=async()=>(await f.call('/api/session',null,result.cookie)).data;
+ const change=async(action,extra={})=>f.call('/api/admin/lifecycle',{action,id:'firm',name:'Firm',revision:(await session()).revision,...extra},result.cookie);
+ return {fresh,session,change,cookie:result.cookie};
+}
+test('Suspension, archive, MFA, cancellation and isolated scheduled deletion',async t=>{
+ const f=await setup(t),owner=await enrolledLogin(f,{email:'owner@example.org'});
+ const code=await f.code(otp,'otp');
+ const staff=await f.call('/auth/otp',{...otp,code});
+ assert.equal((await f.call('/api/admin/lifecycle',{},staff.cookie)).status,403);
+ assert.equal((await owner.change('suspend',{revision:'stale'})).status,409);
+ assert.equal((await owner.change('suspend')).status,200);
+ assert.equal((await f.call('/api/session',null,staff.cookie)).status,401);
+ assert.equal((await owner.session()).organizations.length,0);
+ assert.equal((await owner.change('archive')).status,200);
+ assert.equal((await owner.session()).directory[0].status,'archived');
+ const schedule=extra=>owner.change('delete',{confirmation:true,code:owner.fresh(),...extra});
+ assert.equal((await schedule()).status,400);
+ f.advance(61000);
+ assert.equal((await schedule({name:'firm'})).status,400);
+ assert.equal((await schedule({confirmation:false})).status,400);
+ assert.equal((await schedule()).status,200);
+ const due=(await owner.session()).directory[0].due;
+ assert.equal((await owner.change('restore')).status,200);
+ await cleanOrganizations(f.storage,f.security,due+1);
+ assert.equal((await owner.session()).organizations[0].docs.length,1);
+ f.advance(61000);
+ assert.equal((await schedule()).status,200);
+ const deadline=(await owner.session()).directory[0].due;
+ const keys=['files/firm/doc','pack/firm/download','evidence/firm','notifications/firm'];
+ for(const k of [...keys,'files/firm2/doc'])await f.storage.write(k,Buffer.from('example'),null);
+ await cleanOrganizations(f.storage,f.security,deadline-1);
+ assert.ok(await f.storage.read(keys[0]));
+ await cleanOrganizations(f.storage,f.security,deadline);
+ for(const k of [...keys,'activation/firm',f.security.localKey(f.o,f.o.staff[1])])assert.equal(await f.storage.read(k),null);
+ assert.ok(await f.storage.read('files/firm2/doc'));
+ assert.equal((await owner.session()).directory.length,0);
+});
+test('Leaving requires an enrolled admin and removes workspace access only',async t=>{
+ const f=await setup(t);
+ f.o.staff[0].roles=['admin'];await f.save();
+ const owner=await enrolledLogin(f,{email:'owner@example.org'});
+ f.advance(61000);
+ const leave=()=>owner.change('leave',{confirmation:true,code:owner.fresh(),successor:'person0'});
+ assert.equal((await leave()).status,400);
+ const admin=await enrolledLogin(f,pw);
+ assert.equal((await leave()).status,200);
+ assert.equal((await admin.session()).memberships.firm.organizationOwner,true);
+ assert.equal((await owner.session()).owner,true);
+ assert.equal((await owner.session()).organizations.length,0);
+ assert.equal((await owner.change('suspend')).status,200);
+ assert.equal((await owner.change('restore')).status,200);
+ assert.equal((await owner.session()).organizations.length,0);
+});
+test('Legacy removals are archived indefinitely without scheduling a purge',async t=>{
+ const f=await setup(t);
+ f.o.removed=Date.now()-100*86400000;
+ await f.save();
+ await cleanOrganizations(f.storage,f.security);
+ const owner=await enrolledLogin(f,{email:'owner@example.org'});
+ const directory=(await owner.session()).directory;
+ assert.equal(directory[0].status,'archived');
+ assert.equal(directory[0].due,undefined);
+ assert.equal((await owner.change('restore')).status,200);
+ assert.equal((await owner.session()).organizations[0].staff.length,2);
 });
