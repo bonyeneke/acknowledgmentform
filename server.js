@@ -1,3 +1,4 @@
+import {checkNames} from './domains.js';
 import {dashboard,update,guardMemberships,independent} from './platform.js';
 import {change,cleanOrganizations,control,overview,protect,protectOwners} from './lifecycle.js';
 import {changes,log,evidence,delegated,purge} from './audit.js';
@@ -97,7 +98,7 @@ function decodeBackup(backup) {
   return organizations;
 }
 
-export function createApplication({storage, mail, identify, authRoute, ownerIdentity, security, migrateLimit = 128 * megabyte}) {
+export function createApplication({storage, mail, identify, authRoute, ownerIdentity, security, domainLookup, migrateLimit = 128 * megabyte}) {
   const activation=mail?.activation||invitations({storage});
   return async (request, response) => {
     try {
@@ -140,7 +141,8 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       if(pathname==='/api/workspaces'){
         if(method==='GET')return send(response,200,{revision,...dashboard(state,identity,access)});
         if(method==='POST'){
-          await update({state,revision,identity,security,storage,input:await jsonBody(request,4096),access});
+          const result=await update({state,revision,identity,security,storage,lookup:domainLookup,input:await jsonBody(request,4096),access});
+          if(result?.sent)return send(response,200,result);
           return send(response,200,{ok:true});
         }
       }
@@ -174,6 +176,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         protect(state,input.organizations,access);
         const organizations = mergeAdminChanges(state.organizations, input.organizations, access, ownerIdentity);
         protectOwners(state,organizations);
+        checkNames(state,organizations);
         guardMemberships(state,organizations);
         const old = new Set(state.organizations.flatMap((organization) => organization.docs.map((document) => fileKey(organization.id, document.id))));
         for (const organization of organizations) {
@@ -192,6 +195,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         if (state.organizations.length||state.retired) throw new Conflict('Migration import is available only before creating organization records.');
         const input = await jsonBody(request, migrateLimit);
         const organizations = decodeBackup(input);
+        checkNames(state,organizations);
         for (const item of input.attachments) {
           const key = fileKey(item.organizationId, item.documentId);
           const bytes = Buffer.from(item.base64, 'base64');

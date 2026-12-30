@@ -43,7 +43,9 @@ async function change(input){
   const res=await fetch('/api/workspaces',{method:'POST',headers:{'Content-Type':'application/json','X-Acknowledgment-Request':'1'},body:JSON.stringify({...input,revision:data.revision})});
   const result=await res.json();
   if(!res.ok)throw Error(result.error);
-  await load();$('message').textContent='Saved successfully.';
+  if(result.sent){$('message').textContent='Check your work email for an eight-digit membership code. It expires in 10 minutes.';return}
+  await load();
+  $('message').textContent=({domainStart:'TXT record ready. Open Company domains for the host and value.',domainVerify:'Domain verified for 90 days.',join:input.instant?'Membership activated.':'Request sent for administrator approval.'})[input.action]||'Saved successfully.';
  }catch(e){$('message').textContent=e.message}
  finally{busy=false}
 }
@@ -55,6 +57,7 @@ function form(parent,label,input,...fields){
   if(body.limit)body.limit=Number(body.limit);
   if(body.days)body.days=Number(body.days);
   if(body.action==='transfer'&&!confirm('Transfer ownership? You will remain an administrator.'))return;
+  if(['domainRelease','domainRemove','domainRule','domainMode'].includes(body.action)&&!confirm('Apply this domain change to '+body.domain+'?'))return;
   change(body);
  };
  parent.append(f);
@@ -70,6 +73,60 @@ function historyList(parent,events){
 }
 const expiry=p=>p.end?new Date(p.end-1).toISOString().slice(0,10):'';
 const usage=o=>o.plan.name+' · '+o.used+' / '+(o.plan.limit||'unlimited')+' seats'+(o.plan.end?(o.plan.end<Date.now()?' · Expired ':' · Through ')+expiry(o.plan):'');
+function domainPanel(box,w){
+ const section=detail(box,'Company domains · '+w.domains.length);
+ section.open=w.domains.some(c=>c.status==='pending');
+ section.append(el('p','Optional. Verify an exact domain to help staff find this workspace. Public email providers cannot be claimed. Each subdomain needs its own record.'));
+ form(section,'Generate TXT record',{action:'domainStart',org:w.id},field('Company domain','domain'));
+ for(const c of w.domains){
+  const base={org:w.id,domain:c.domain};
+  const block=el('div','','dnsRecord');section.append(block);
+  block.append(el('strong',c.domain),el('small',c.status.toUpperCase()+(c.expires?' · Expires '+new Date(c.expires).toLocaleString():'')));
+  if(['pending','verified'].includes(c.status)){
+   block.append(el('p','Add a TXT record at your DNS provider. If it adds the zone name automatically, enter only the relative host. Keep this record for rechecks.'));
+   for(const [label,text] of [['Full TXT host',c.host],['TXT value',c.value]]){
+    const row=line(block,label,'');row.append(el('code',text),button('Copy',async()=>{
+     try{await navigator.clipboard.writeText(text);$('message').textContent=label+' copied.'}
+     catch{$('message').textContent='Select the text and copy it manually.'}
+    }));
+   }
+   block.append(button(c.status==='verified'?'Recheck and renew':'Verify domain',()=>change({...base,action:'domainVerify'})));
+  }
+  if(c.status==='expired')block.append(button('Generate new record',()=>change({...base,action:'domainStart'})));
+  if(c.status==='verified'){
+   block.append(el('p',c.instant?'Direct joining enabled. Matching users must verify their mailbox again.':'Joining requires administrator approval. Enabling direct joining allows matching verified mailboxes to join as staff.'));
+   form(block,c.instant?'Require approval':'Enable direct joining',{...base,action:'domainMode',instant:!c.instant},field('Fresh authenticator code','code'));
+  }
+  const revoke=detail(block,'Remove domain');
+  revoke.append(el('small','This stops discovery and direct joining. Existing memberships stay active.'));
+  form(revoke,'Remove domain',{...base,action:'domainRemove'},field('Fresh authenticator code','code'));
+ }
+}
+function providerPanel(c){
+ if(!c.providers)return;
+ const box=detail(content,'Email provider rules');
+ box.append(el('p','Public providers can register but cannot claim domains. Disposable providers cannot register new accounts. Changes apply to subdomains too. Blocking a verified domain invalidates its verification.'));
+ for(const [title,values] of [['Built-in public providers',c.providers.shared],['Built-in disposable providers',c.providers.temporary]]){
+  detail(box,title).append(el('p',values.join(', ')));
+ }
+ for(const r of c.providers.rules)line(box,r.domain,r.kind);
+ form(box,'Apply rule',{action:'domainRule'},field('Domain','domain'),field('Classification','kind',[['public','Public'],['disposable','Disposable'],['reset','Remove custom rule']]),field('Fresh authenticator code','code'));
+}
+function offer(s){
+ const box=panel(content,'Verified workspace · '+s.name);
+ box.append(el('p','Your work email matches '+s.domain+'. Request membership or create a separate organization below.'));
+ const fields=()=>data.platform?[field('Your full name','name')]:[];
+ form(box,'Request approval',{action:'join',org:s.id},...fields());
+ if(s.instant){
+  const d=detail(box,'Join directly as staff');
+  d.append(el('p','Confirm access to your work mailbox with a new code. This code is only for this workspace.'));
+  d.append(button('Send membership code',()=>change({action:'domainSend',org:s.id})));
+  const code=field('Eight-digit membership code','code');
+  code.lastElementChild.pattern='[0-9]{8}';
+  form(d,'Verify and join',{action:'join',org:s.id,instant:true},...fields(),code);
+ }
+}
+
 function consoleView(){
  const c=data.console;
  content.append(el('h1','Platform Admin Console'),el('p','Manage registrations, workspace availability and licences.'));
@@ -80,7 +137,13 @@ function consoleView(){
  }
  const pending=panel(content,'Organization requests · '+c.queue.length);
  if(!c.queue.length)pending.append(el('small','No organization requests awaiting review.'));
- for(const r of c.queue)decision(line(pending,r.label,r.name+' · '+r.email),r);
+ for(const r of c.queue){
+  const row=line(pending,r.label,r.name+' · '+r.email);
+  if(r.similar?.length)row.append(el('strong','Similar names: '+r.similar.join(', '),'reviewFlag'));
+  if(r.verifiedFirm)row.append(el('strong','Email domain verified by '+r.verifiedFirm,'reviewFlag'));
+  decision(row,r);
+ }
+ providerPanel(c);
  const config=detail(content,'Registration settings');
  form(config,'Save policy',{action:'registration'},field('Registration','mode',[['approval','Verify email, review new organizations'],['open','Verify email and allow immediate creation'],['invite','Invitation only, review new organizations']],c.registration));
  form(config,'Authorize email',{action:'invite'},field('Allow registration for','email','email'));
@@ -94,6 +157,11 @@ function consoleView(){
  for(const o of c.directory){
   const box=detail(list,o.name+' · '+o.status+' · '+usage(o));
   box.append(el('small',o.id+' · '+o.items+' items · '+o.completed+' completed agreements'));
+  for(const claim of o.domains||[]){
+   const item=detail(box,claim.domain+' · '+claim.status);
+   item.append(el('small','Release a disputed domain after review. A new owner must verify DNS before claiming it.'));
+   form(item,'Release domain',{action:'domainRelease',org:o.id,domain:claim.domain},field('Fresh authenticator code','code'));
+  }
   form(box,'Save subscription',{action:'plan',org:o.id},
    field('Plan','plan',['Trial','Starter','Business','Enterprise'].map(x=>[x,x]),o.plan.name==='Legacy'?'Business':o.plan.name),
    field('Seats','limit','number',o.plan.limit||Math.max(1,o.used)),field('Through (UTC)','end','date',expiry(o.plan),false));
@@ -102,10 +170,12 @@ function consoleView(){
 }
 function personal(){
  content.append(el('h1','My workspaces'),el('p',data.name||'Choose a workspace to continue.'));
- if(!data.workspaces.length)content.append(el('p','You have no active memberships. Create an organization or enter a code from an administrator.'));
+ if(data.suggestion)offer(data.suggestion);
+ if(!data.workspaces.length&&!data.suggestion)content.append(el('p','You have no active memberships. Create an organization or enter a code from an administrator.'));
  for(const w of data.workspaces){
   const box=panel(content,w.name);
   const row=line(box,w.role,w.admin?usage(w):'');row.append(link('Open workspace','/?workspace='+encodeURIComponent(w.id)));
+  if(w.owner&&w.domains)domainPanel(box,w);
   if(w.admin){
    const admin=detail(box,'Membership requests · '+w.requests.length);admin.open=!!w.requests.length;
    admin.append(el('p','Organization code'),el('code',w.id));

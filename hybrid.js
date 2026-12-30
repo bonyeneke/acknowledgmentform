@@ -2,6 +2,7 @@ import {createHmac,randomBytes,randomInt,scrypt,timingSafeEqual} from 'node:cryp
 import {promisify} from 'node:util';
 import {seal,unseal,cookie,setCookie,sessionCookie,redirect} from './auth.js';
 import {enabled,method,local} from './public/methods.js';
+import {BadRequest} from './records.js';
 import {canRegister,register} from './platform.js';
 import {Conflict} from './storage.js';
 const derive=promisify(scrypt);
@@ -280,5 +281,23 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   if(!match)return false;
   rec.step=match;await put(k,rec,rev);return true;
  }
- return {identify,route,revoke,verifyStorage,hasEntra:!!entra,localKey,enrolled,confirm};
+ const joinKey=(id,o)=>'join/'+mac(account(id)+'/'+o.id);
+ async function sendJoin(id,o){
+  if(!deliver)throw new BadRequest('Email delivery is disabled. Request approval instead.');
+  const k=joinKey(id,o),{rec,rev}=await load(k);
+  if(rec.sent>clock()-minute||!await limit('join/'+account(id),5,15*minute))throw new BadRequest('Wait a minute before requesting another code.');
+  const code=String(randomInt(10000000,100000000));
+  await put(k,{sent:clock(),expires:clock()+10*minute,tries:0,value:mac(k+'/'+code)},rev);
+  try{await deliver({to:[id.email],subject:'Confirm workspace membership',text:'Your membership code is '+code+'. It expires in 10 minutes. Use it only to join '+o.name+'. Do not share it.'})}
+  catch{throw new BadRequest('Email delivery could not be confirmed. Request approval instead.')}
+ }
+ async function verifyJoin(id,o,code){
+  const k=joinKey(id,o),{rec,rev}=await load(k);
+  if(!rec.value||rec.expires<=clock()||rec.tries>=5)throw new BadRequest('Request a new membership code.');
+  if(!same(Buffer.from(rec.value),Buffer.from(mac(k+'/'+String(code||'').trim())))){
+   rec.tries++;await put(k,rec,rev);throw new BadRequest('Incorrect membership code.');
+  }
+  await put(k,{sent:rec.sent},rev);
+ }
+ return {identify,route,revoke,verifyStorage,hasEntra:!!entra,localKey,enrolled,confirm,sendJoin,verifyJoin};
 }

@@ -9,7 +9,7 @@ import {mergeAdminChanges} from '../records.js';
 import {notifications} from '../notifications.js';
 import {reconcileEntraMembers} from '../public/entra-reconciliation.js';
 const origin='https://example.test',ownerIdentity={tenantId:'local-owner',objectId:'reserved'};
-async function setup(t){
+async function setup(t,domainLookup){
  const dir=await mkdtemp('/tmp/ackhybrid-'),storage=testStorage(dir),messages=[];
  const o={id:'firm',name:'Firm',signInMethods:['password','otp'],staff:['password','otp'].map((signIn,i)=>({signIn,name:'Sample '+i,id:'person'+i,email:signIn+'@example.org',localId:'local'+i,entraVerified:true})),docs:[{id:'abc',title:'Welcome',kind:'statement',statement:'Hi',version:'1',level:1,managerDay:5,officerDay:10}],assignments:[{staff:'person1',doc:'abc',due:Date.now()+86400000,assignedAt:Date.now()}],log:[]};
  const save=async()=>storage.write('state.json',Buffer.from(JSON.stringify({organizations:[o]})),(await storage.read('state.json'))?.revision??null);
@@ -18,7 +18,7 @@ async function setup(t){
  const deliver=async msg=>{messages.push(msg);return 'simulated'};
  const security=hybrid({storage,deliver,clock:()=>now,env:{APP_ORIGIN:origin,LOCAL_OWNER_EMAIL:'owner@example.org',SESSION_KEY:'10'.repeat(32)}});
  const mail=notifications({storage,deliver,origin});
- const server=createServer(createApplication({storage,identify:security.identify,security,ownerIdentity,mail}));
+ const server=createServer(createApplication({storage,identify:security.identify,security,ownerIdentity,mail,domainLookup}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true})});
  const url='http://127.0.0.1:'+server.address().port;
@@ -356,4 +356,43 @@ test('Verified users create private firms, join by approval, share a login and r
  assert.equal(f.messages.length,n);
  await platform.send('invite',{email:'third@example.org'});
  await f.code({org:'@signup',email:'third@example.org'},'reset');
+});
+
+test('Private domain discovery requires DNS and owner consent. Direct joins require mailbox proof and grant staff only',async t=>{
+ let answer='unrelated',queried;
+ const f=await setup(t,async host=>{queried=host;return [['noise'],[answer.slice(0,10),answer.slice(10)]]});
+ const root=await enrolledLogin(f,{email:'owner@example.org'}),admin=portal(f,root.cookie);
+ const staff=await registered(f,'new@widget.example');
+ const target={org:'firm',domain:'Widget.Example.'};
+ await staff.send('domainStart',target,400);
+ await admin.send('domainStart',{org:'firm',domain:'YAHOO.COM'},400);
+ await admin.send('domainStart',target);
+ const mine=async()=>(await admin.get()).workspaces.find(w=>w.id==='firm').domains[0];
+ assert.equal((await mine()).host,'_acknowledgments.widget.example');
+ assert.equal((await staff.get()).suggestion,undefined);
+ await admin.send('domainVerify',target,400);
+ assert.equal(queried,'_acknowledgments.widget.example');
+ answer=(await mine()).value;
+ await admin.send('domainVerify',target);
+ const suggestion=(await staff.get()).suggestion;
+ assert.equal(suggestion.instant,false);
+ assert.equal(suggestion.id,'firm');
+ assert.equal(JSON.stringify(suggestion).includes(answer),false);
+ await staff.send('join',{org:'firm',instant:true,code:'12345678'},400);
+ f.advance(61000);
+ await admin.send('domainMode',{...target,code:root.fresh(),instant:true});
+ await staff.send('domainSend',{org:'firm'});
+ const code=f.messages.at(-1).text.match(/code is (\d{8})/)[1];
+ await staff.send('join',{org:'firm',instant:true,code:'00000000'},400);
+ await staff.send('join',{org:'firm',instant:true,code});
+ assert.equal((await staff.session()).memberships.firm.role,'staff');
+ assert.equal((await staff.get()).suggestion,undefined);
+ await staff.send('domainRemove',target,400);
+ await admin.send('registration',{mode:'open'});
+ await staff.send('create',{label:'Firm Limited'});
+ assert.equal((await admin.get()).console.queue[0].similar[0],'Firm');
+ f.advance(61000);
+ await admin.send('domainRule',{domain:'widget.example',kind:'public',code:root.fresh()});
+ assert.equal((await mine()).status,'restricted');
+ assert.equal((await staff.session()).memberships.firm.role,'staff');
 });
