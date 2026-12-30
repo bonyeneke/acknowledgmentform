@@ -167,3 +167,12 @@ test('Sign-in links require the matching mailbox, expire and cannot be reused or
  f.advance(610000);
  assert.equal((await redeem(expired)).status,401);
 });
+test('New passwords require 12 characters, a letter and a number',async t=>{
+ const f=await setup(t),code=await f.code(pw,'reset');
+ const reset=password=>f.call('/auth/reset',{...pw,password,code});
+ for(const invalid of ['abcdefghij1','abcdefghijkl','123456789012','a'.repeat(256)+'1'])
+  assert.equal((await reset(invalid)).status,400);
+ const password='abcdefghijk1';
+ assert.equal((await reset(password)).status,200);
+ assert.equal((await f.call('/auth/password',{...pw,password})).status,200);
+});

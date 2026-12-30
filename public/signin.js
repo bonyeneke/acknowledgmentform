@@ -27,6 +27,8 @@ function mode(){
  $('send').textContent='Send email code';
  $('mail').hidden=m==='password';$('code').required=m!=='password';
  $('pwd').hidden=m==='otp';$('password').disabled=m==='otp';$('password').required=m!=='otp';
+ $('password').pattern=m==='reset'?String.raw`(?=.*\p{L})(?=.*\p{Nd}).{12,256}` : '.*';
+ $('password').title=m==='reset'?'Use at least 12 characters including a letter and a number.':'';
  $('password').autocomplete=m==='reset'?'new-password':'current-password';
  $('password').value=$('code').value='';
  $('hint').hidden=m!=='reset';$('forgot').hidden=m!=='password';
