@@ -1,3 +1,4 @@
+import {dashboard,update,guardMemberships,independent} from './platform.js';
 import {change,cleanOrganizations,control,overview,protect,protectOwners} from './lifecycle.js';
 import {changes,log,evidence,delegated,purge} from './audit.js';
 import {invitations} from './invitations.js';
@@ -115,7 +116,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       if(pathname==='/auth/options')return send(response,200,{entra:security?.hasEntra??true});
       if(pathname.startsWith('/auth/')&&security)return await security.route(request,response,url,jsonBody,(...args)=>send(response,...args));
       if (pathname.startsWith('/auth/') && authRoute) return await authRoute(request, response, url);
-      if (method === 'GET' && (pathname === '/' || pathname==='/signin.html' || publicAsset.test(pathname))) {
+      if (method === 'GET' && (pathname === '/' || ['/signin.html','/register.html','/workspaces.html'].includes(pathname) || publicAsset.test(pathname))) {
         const file = pathname === '/' ? 'index.html' : pathname.slice(1);
         return send(response, 200, await readFile(resolve(publicRoot, file)), {
           'Content-Type': contentTypes[extname(file)] || 'text/plain; charset=utf-8',
@@ -130,12 +131,19 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       }
       const {state, revision} = await latest(storage);
       const access = accessFor(state, identity, ownerIdentity);
-      if (!access.owner && !Object.keys(access.memberships).length) return send(response, 403, {error: 'Your account is not enabled for this organisation or method.'});
+      if (!access.owner && !independent(identity) && !Object.keys(access.memberships).length) return send(response, 403, {error: 'Your account is not enabled for this organisation or method.'});
 
       const privileged=access.owner||state.organizations.some(o=>{
         const g=access.memberships[o.id];return g&&(g.grants.length||delegated(state,o,g));
       });
       if(security&&(privileged||identity.provider==='password')&&!identity.mfa)return send(response,428,{error:'Authenticator verification required.'});
+      if(pathname==='/api/workspaces'){
+        if(method==='GET')return send(response,200,{revision,...dashboard(state,identity,access)});
+        if(method==='POST'){
+          await update({state,revision,identity,security,storage,input:await jsonBody(request,4096),access});
+          return send(response,200,{ok:true});
+        }
+      }
       if(method==='POST'&&pathname==='/api/admin/lifecycle'){
         if(!access.owner||!identity.mfa||!security)return send(response,403,{error:'Platform owner verification required.'});
         await change({state,revision,identity,security,storage,input:await jsonBody(request,4096),access});
@@ -155,7 +163,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
           const person=org.staff.find(p=>p.id===access.memberships[org.id]?.staffId);
           if(person&&identity.issued&&!org.removed)await activation.login(org,person,identity.issued,identity.local?methods[identity.provider]:'Microsoft Entra ID',identity.mfa===true);
         }
-        return send(response, 200, {revision, hasEntra:security?.hasEntra??true, provider:identity.provider||"entra",org:identity.org,tenantId:identity.tenantId, ...(identity.fresh?{fresh:identity.fresh}:{}), ...access,...(access.owner?{directory:overview(state)}:{}), organizations: projectState(state, access, ownerIdentity)});
+        return send(response, 200, {revision, hasEntra:security?.hasEntra??true, provider:identity.provider||"entra",org:identity.org,tenantId:identity.tenantId, ...(identity.fresh?{fresh:identity.fresh}:{}), personal:independent(identity),...access,...(access.owner?{directory:overview(state)}:{}), organizations: projectState(state, access, ownerIdentity)});
       }
       if (method === 'PUT' && pathname === '/api/admin/organizations') {
         if (!access.owner && !Object.values(access.memberships).some(g => g.grants.includes('directory') || g.grants.includes('publish'))) {
@@ -166,6 +174,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         protect(state,input.organizations,access);
         const organizations = mergeAdminChanges(state.organizations, input.organizations, access, ownerIdentity);
         protectOwners(state,organizations);
+        guardMemberships(state,organizations);
         const old = new Set(state.organizations.flatMap((organization) => organization.docs.map((document) => fileKey(organization.id, document.id))));
         for (const organization of organizations) {
           for (const document of organization.docs) {
@@ -235,6 +244,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         if (data.revision !== revision) throw new Conflict('Records changed since this page loaded. Reload before saving.');
         const staff = organization.staff.find((item) => item.id === id);
         if (!staff || typeof data.enabled !== 'boolean') throw new BadRequest('Select an existing staff member and sign-in status.');
+        if(control(state,orgId).departed?.['u'+id]&&data.enabled)throw new BadRequest('A departed member must request access again.');
         if(control(state,orgId).successor===id&&!data.enabled)throw new BadRequest('The organization owner must remain enabled.');
         if (!access.owner && protectedAccount(staff)) return send(response,403,{error:'Protected owner account.'});
         if (!admin && (!ordinary(staff) || (!staff.entra&&!local(staff)) || staff.id === grant.staffId)) {

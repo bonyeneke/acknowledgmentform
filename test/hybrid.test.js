@@ -22,8 +22,8 @@ async function setup(t){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true})});
  const url='http://127.0.0.1:'+server.address().port;
- const call=async(path,body,cookie='',site=origin)=>{
-  const r=await fetch(url+path,{method:body?'POST':'GET',redirect:'manual',headers:{origin:site,cookie,'X-Acknowledgment-Request':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+ const call=async(path,body,cookie='',site=origin,method=body?'POST':'GET')=>{
+  const r=await fetch(url+path,{method,redirect:'manual',headers:{origin:site,cookie,'X-Acknowledgment-Request':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   const data=r.headers.get('content-type')?.includes('json')?await r.json():await r.text();
   return {status:r.status,data,cookie:r.headers.get('set-cookie')?.split(';')[0],location:r.headers.get('location')};
  };
@@ -102,14 +102,15 @@ test('Invitations, reminders and no accidental Entra linking',async t=>{
  assert.match((await f.call(url)).location,/signin.html\?org=firm&method=otp/);
  await mail.run(o.id,true);assert.ok(f.messages.some(x=>x.subject.includes('New assignment')));
  const incoming=structuredClone(o);incoming.staff[0].email='different@example.org';
- const changed=mergeAdminChanges([o],[incoming],{owner:true,memberships:{}},ownerIdentity)[0];
+ assert.throws(()=>mergeAdminChanges([o],[incoming],{owner:true,memberships:{}},ownerIdentity),/Organization access/);
+ const changed=mergeAdminChanges([o],[incoming],{owner:true,memberships:{firm:{role:'owner'}}},ownerIdentity)[0];
  assert.equal(changed.staff[0].entraVerified,false);assert.notEqual(changed.staff[0].localId,o.staff[0].localId);
  const result=reconcileEntraMembers({...o,entraSettings:{tenantId:'test'}},[{name:'John',email:otp.email,objectId:'newid'}]);
  assert.equal(result[0].action,'review');
 });
 test('Sign-in page loads, organisation policy blocks local accounts and logout invalidates replay',async t=>{
  const f=await setup(t);
- for(const file of ['signin.html','signin.js','signin.css','methods.js','qr.js'])assert.equal((await f.call('/'+file)).status,200);
+ for(const file of ['workspaces.html','workspaces.css','workspaces.js','register.js','register.html','signin.html','signin.js','signin.css','methods.js','qr.js'])assert.equal((await f.call('/'+file)).status,200);
  const r=await f.call('/auth/otp',{...otp,code:await f.code(otp,'otp')});
  f.o.signInMethods=['entra'];await f.save();
  assert.equal((await f.call('/api/session',null,r.cookie)).status,401);
@@ -261,4 +262,98 @@ test('Legacy removals are archived indefinitely without scheduling a purge',asyn
  assert.equal(directory[0].due,undefined);
  assert.equal((await owner.change('restore')).status,200);
  assert.equal((await owner.session()).organizations[0].staff.length,2);
+});
+
+async function registered(f,email){
+ const person={email,org:'@signup'};
+ const code=await f.code(person,'reset');
+ const response=await f.call('/auth/reset',{...person,name:'Example User',password,code});
+ assert.equal(response.status,200,JSON.stringify(response.data));
+ const login=await f.call('/auth/password',{email,password});
+ assert.equal(login.status,200);
+ assert.equal((await f.call('/api/workspaces',null,login.cookie)).status,428);
+ const {data:{secret,ticket}}=await f.call('/auth/enrol',{},login.cookie);
+ const bits=Array.from(secret,c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
+ const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));
+ const fresh=()=>authenticator(key,Math.floor(f.time()/30000));
+ const verified=await f.call('/auth/factor',{ticket,code:fresh()},login.cookie);
+ assert.equal(verified.status,200);
+ return {...portal(f,verified.cookie),fresh};
+}
+function portal(f,cookie){
+ const get=async()=>{const r=await f.call('/api/workspaces',null,cookie);assert.equal(r.status,200,JSON.stringify(r.data));return r.data};
+ const send=async(action,input={},status=200)=>{
+  const r=await f.call('/api/workspaces',{revision:(await get()).revision,action,...input},cookie);
+  assert.equal(r.status,status,JSON.stringify(r.data));
+ };
+ return {cookie,get,send,session:async()=>(await f.call('/api/session',null,cookie)).data};
+}
+test('Verified users create private firms, join by approval, share a login and respect seat limits',async t=>{
+ const f=await setup(t);
+ const root=await enrolledLogin(f,{email:'owner@example.org'}),platform=portal(f,root.cookie);
+ const alice=await registered(f,'alice@example.org'),bob=await registered(f,'bob@example.org');
+ assert.equal((await alice.get()).workspaces.length,0);
+ assert.equal((await alice.get()).console,undefined);
+ await platform.send('trial',{limit:12,days:14});
+ await alice.send('create',{label:'Independent'});
+ assert.equal((await alice.get()).workspaces.length,0);
+ const key=(await platform.get()).console.queue[0].key;
+ await bob.send('approve',{key},400);
+ await platform.send('approve',{key});
+ const org=(await alice.get()).workspaces[0].id;
+ assert.equal((await alice.get()).workspaces[0].owner,true);
+ assert.equal((await alice.get()).workspaces[0].plan.limit,12);
+ await alice.send('plan',{org,limit:100,plan:'Business'},400);
+ assert.deepEqual((await platform.session()).organizations.map(x=>x.id),['firm']);
+ await bob.send('join',{org});
+ assert.equal((await bob.session()).organizations.length,0);
+ const request=(await alice.get()).workspaces[0].requests[0].key;
+ await bob.send('approve',{org,key:request},400);
+ await platform.send('approve',{org,key:request},400);
+ await platform.send('plan',{org,limit:1,plan:'Business'});
+ await alice.send('approve',{org,key:request},400);
+ await platform.send('plan',{org,limit:3,plan:'Business'});
+ await alice.send('approve',{org,key:request});
+ assert.equal((await bob.session()).memberships[org].role,'staff');
+ await platform.send('registration',{mode:'open'});
+ await bob.send('create',{label:'Second firm'});
+ assert.equal((await bob.get()).workspaces.length,2);
+ assert.equal((await bob.session()).organizations.length,2);
+ const aliceState=await alice.session();
+ const workspace=aliceState.organizations[0];
+ workspace.staff.find(p=>p.email==='bob@example.org').roles=['admin'];
+ const body={revision:aliceState.revision,organizations:[workspace]};
+ assert.equal((await f.call('/api/admin/organizations',body,platform.cookie,origin,'PUT')).status,400);
+ const saved=await f.call('/api/admin/organizations',body,alice.cookie,origin,'PUT');
+ assert.equal(saved.status,200,JSON.stringify(saved.data));
+ await alice.send('leave',{org},400);
+ f.advance(61000);
+ const target=workspace.staff.find(p=>p.email==='bob@example.org').id;
+ await alice.send('transfer',{org,target,code:alice.fresh()});
+ assert.equal((await bob.session()).memberships[org].organizationOwner,true);
+ await alice.send('leave',{org});
+ assert.equal((await alice.session()).organizations.length,0);
+ assert.ok((await platform.get()).console.events.length);
+ await alice.send('join',{org});
+ let again=(await bob.get()).workspaces.find(w=>w.id===org).requests[0];
+ await bob.send('reject',{org,key:again.key});
+ assert.equal((await alice.get()).requests.at(-1).status,'rejected');
+ await alice.send('join',{org});
+ again=(await bob.get()).workspaces.find(w=>w.id===org).requests[0];
+ await bob.send('approve',{org,key:again.key});
+ assert.equal((await alice.session()).memberships[org].role,'staff');
+ await platform.send('join',{org,name:'Platform operator'});
+ const platformRequest=(await bob.get()).workspaces.find(w=>w.id===org).requests[0];
+ await bob.send('approve',{org,key:platformRequest.key});
+ assert.equal((await platform.session()).memberships[org].role,'staff');
+ const privateState=await bob.session();
+ assert.equal((await f.call('/api/admin/organizations',{revision:privateState.revision,organizations:[privateState.organizations.find(o=>o.id===org)]},platform.cookie,origin,'PUT')).status,400);
+ await platform.send('leave',{org});
+ assert.equal((await platform.session()).memberships[org],undefined);
+ await platform.send('registration',{mode:'invite'});
+ const n=f.messages.length;
+ await f.call('/auth/code',{org:'@signup',purpose:'reset',email:'third@example.org'});
+ assert.equal(f.messages.length,n);
+ await platform.send('invite',{email:'third@example.org'});
+ await f.code({org:'@signup',email:'third@example.org'},'reset');
 });

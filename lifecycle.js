@@ -48,7 +48,7 @@ export async function change({state,revision,identity,security,storage,input,acc
    const person=o.staff.find(p=>p.id===successor);
    check(!c.successor&&person&&eligible(o,person)&&successor!==access.memberships[id]?.staffId&&
     (!identity.email||person.email?.toLowerCase()!==identity.email.toLowerCase()),'Choose another enabled administrator.');
-   check(await security.enrolled(o,person),'The new owner must first sign in and enrol an authenticator.');
+   check(await security.enrolled(o,person,c.links?.['u'+person.id]),'The new owner must first sign in and enrol an authenticator.');
   }
   check(await security.confirm(identity,code),'Enter a fresh authenticator code. Wait for the next code if already used.');
  }
@@ -64,6 +64,7 @@ export async function change({state,revision,identity,security,storage,input,acc
   if(action==='delete')c.due=now+grace;
  }
  log(state,o,identity,'Organization '+action,JSON.stringify({at:now,status:statusOf(state,o),due:c.due,successor:c.successor,confirmed:confirmation===true}));
+ (state.platformLog??=[]).push({at:now,actor:identity.tenantId+'/'+identity.objectId,action:'Organization '+action,org:o.id});
  await storage.write('state.json',Buffer.from(JSON.stringify(state)),revision);
 }
 export async function cleanOrganizations(storage,security,now=Date.now()){
@@ -83,6 +84,7 @@ export async function cleanOrganizations(storage,security,now=Date.now()){
   for(const field of ['controls','audit','delegations'])if(state[field])delete state[field]['o'+id];
   (state.retired??={})['o'+id]=now;
  }
+ if(state.requests)state.requests=state.requests.filter(r=>!due.some(o=>r.org===o.id));
  state.organizations=state.organizations.filter(o=>!due.includes(o));
  await storage.write('state.json',Buffer.from(JSON.stringify(state)),row.revision,{keys,prefixes});
 }

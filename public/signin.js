@@ -59,6 +59,7 @@ $('factor').onsubmit=e=>{
  e.preventDefault();run(async()=>{await post('factor',{ticket,code:$('totp').value});location.replace('/')});
 };
 if(params.has('factor')){
+  $("registration").hidden=true;
  $('primary').hidden=true;$('factor').hidden=$('exit').hidden=false;
  $('title').textContent='Verify your sign-in';$('intro').textContent='Use your authenticator app to complete sign-in.';
  await run(async()=>{
@@ -75,6 +76,7 @@ if(params.has('factor')){
  const options=await (await fetch('/auth/options')).json();
  const manual=params.has('manual');
  const invited=params.get('org')&&!manual;
+  $("registration").hidden=!!invited||manual||!!emailTicket;
  $('org').value=invited?params.get('org'):'';
  $('manual').hidden=!manual;$('org').required=manual;
  $('back').hidden=!manual&&!invited;
@@ -87,6 +89,7 @@ if(params.has('factor')){
  }
  const firstTitle=$('title').textContent,firstIntro=$('intro').textContent;
  function restoreStart(){
+  $("registration").hidden=!!invited||manual;
   for(const id of ['login','verifyEmail','choices','links'])$(id).hidden=true;
   $('choices').replaceChildren();
   $('start').hidden=false;$('email').readOnly=false;
@@ -104,6 +107,7 @@ if(params.has('factor')){
   if(history.state?.signInStep)history.back();else restoreStart();
  };
  function step(id,title){
+  $("registration").hidden=true;
   if(!$('start').hidden&&!history.state?.signInStep)history.pushState({signInStep:true},'');
 
   for(const name of ['start','verifyEmail','choices','login'])$(name).hidden=name!==id;

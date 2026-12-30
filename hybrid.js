@@ -2,6 +2,7 @@ import {createHmac,randomBytes,randomInt,scrypt,timingSafeEqual} from 'node:cryp
 import {promisify} from 'node:util';
 import {seal,unseal,cookie,setCookie,sessionCookie,redirect} from './auth.js';
 import {enabled,method,local} from './public/methods.js';
+import {canRegister,register} from './platform.js';
 import {Conflict} from './storage.js';
 const derive=promisify(scrypt);
 const same=(a,b)=>a.length===b.length&&timingSafeEqual(a,b);
@@ -40,8 +41,20 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
  const state=async()=>JSON.parse((await storage.read('state.json'))?.bytes||'{}');
  async function find(org,email){
   if(ownerMail&&org==='@owner'&&ownerMail===email)return {bootstrap:true,local:true,tenantId:'local-owner',objectId:ownerKey,provider:'password',email,org};
-  const o=(await state()).organizations?.find(x=>x.id===org);
-  const p=o?.staff.find(p=>local(p)&&enabled(p,o)&&p.email.toLowerCase()===email);
+  const db=await state();
+  if(org==='@account'){
+   const a=db.accounts?.find(a=>a.email===email);
+   return a&&{independent:true,local:true,org,email,tenantId:'account',objectId:a.id,provider:'password'};
+  }
+  const o=db.organizations?.find(x=>x.id===org);
+  const links=db.controls?.['o'+org]?.links;
+  const linked=o?.staff.find(p=>links?.['u'+p.id]&&enabled(p,o)&&p.email?.toLowerCase()===email);
+  if(linked){
+   const accountId=links['u'+linked.id];
+   if(accountId==='local-owner/'+ownerKey&&email===ownerMail)return find('@owner',email);
+   if(db.accounts?.some(a=>a.email===email&&accountId==='account/'+a.id))return find('@account',email);
+  }
+  const p=o?.staff.find(p=>!links?.['u'+p.id]&&local(p)&&enabled(p,o)&&p.email.toLowerCase()===email);
   return p&&{local:true,org,staff:p.id,email,tenantId:'local-'+org,objectId:p.localId,provider:method(p)};
  }
  async function identify(req){
@@ -74,8 +87,10 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   // Explicit staff invitations bypass discovery. Keep the owner route server-side.
   if(ownerMail&&email===ownerMail)return [{org:'@owner',provider:'password'}];
   const rows=[];
-  for(const o of (await state()).organizations||[]){
-   const p=o.staff.find(p=>enabled(p,o)&&p.email?.trim().toLowerCase()===email&&(local(p)||entra));
+  const db=await state();
+  if(db.accounts?.some(a=>a.email===email))rows.push({org:'@account',name:'My workspaces',provider:'password'});
+  for(const o of db.organizations||[]){
+   const p=o.staff.find(p=>!db.controls?.['o'+o.id]?.links?.['u'+p.id]&&enabled(p,o)&&p.email?.trim().toLowerCase()===email&&(local(p)||entra));
    if(p)rows.push({org:o.id,name:o.name,provider:method(p),...(local(p)?{}:{tenant:o.entraSettings.tenantId.toLowerCase()})});
   }
   return rows;
@@ -139,7 +154,14 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
    const rows=await matches(email);
    if(rows.length===1)selected=rows[0].org;
   }
-  const id=factor?await identify(req):selected?await find(selected,email):null;
+  const signup=org==='@signup'&&(action==='code'&&input.purpose==='reset'||action==='reset');
+  let id=factor?await identify(req):selected?await find(selected,email):null;
+  if(signup){
+   const db=await state();
+   if(!deliver||email.length>254||!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)||email===ownerMail||
+      db.accounts?.some(a=>a.email===email)||!canRegister(db,email))return action==='code'?generic():nope();
+   id={tenantId:'account',objectId:mac('account/'+email),provider:'password',email};
+  }
   if(!id){
    if(action==='code')console.info('[auth-mail] No eligible account. Check configured email and organisation.');
    return action==='code'?generic():nope();
@@ -154,7 +176,7 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
    rec.sent=clock();rec.challenge={purpose,value:mac(k+'/'+purpose+'/'+code),expires:clock()+10*minute,tries:0};
    await put(k,rec,rev);
    const byLink=purpose==='otp'&&input.delivery==='link';
-   const subject=byLink?'sign-in link':purpose==='reset'?'password setup or reset':'sign-in';
+   const subject=signup?'account registration':byLink?'sign-in link':purpose==='reset'?'password setup or reset':'sign-in';
    const text=byLink?'Open this link and confirm your work email to sign in.\n'+origin+'/signin.html#ticket='+seal(key,'email-login',{org:id.org,email,code,expires:rec.challenge.expires}):
     'Your '+subject+' code is '+code+'.';
    try{await deliver({to:[email],subject:'Staff Acknowledgments '+subject+(byLink||purpose==='reset'?'':' code'),
@@ -214,6 +236,13 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
     const result=await passwordHash(password,salt);
     if(action==='reset'){
      rec.salt=salt;rec.hash=result.toString('hex');rec.version=random();
+     if(signup){
+      const name=String(input.name||'').trim();
+      if(!name||name.length>150)return send(400,{error:'Enter your full name.'});
+      await put(k,rec,rev);
+      await register(storage,id,name);
+      return send(200,{message:'Account created. Sign in to set up your authenticator.'});
+     }
      await put(k,rec,rev);return send(200,{message:'Password saved. Sign in with the new password.'});
     }
     if(!same(result,Buffer.from(rec.hash,'hex')))return nope();
@@ -237,8 +266,8 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   await put(k,rec,rev);
  }
  const localKey=(o,p)=>path({tenantId:'local-'+o.id,objectId:p.localId});
- async function enrolled(o,p){
-  const k=local(p)?localKey(o,p):path({tenantId:p.entra.tenantId.toLowerCase(),objectId:p.entra.objectId.toLowerCase()});
+ async function enrolled(o,p,linked){
+  const k=linked?'security/'+mac(linked):local(p)?localKey(o,p):path({tenantId:p.entra.tenantId.toLowerCase(),objectId:p.entra.objectId.toLowerCase()});
   return !!unseal(vaultKey,k,(await load(k)).rec.factor);
  }
  async function confirm(id,code){

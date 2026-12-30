@@ -22,11 +22,19 @@ export function accessFor(state, identity, ownerIdentity) {
   const owner = identity.bootstrap===true||(!identity.local&&sameIdentity(identity, ownerIdentity));
   const memberships = Object.create(null);
   for (const organization of state.organizations) {
-    const successor=state.controls?.['o'+organization.id]?.successor;
-    if (organization.removed || (owner&&successor)) continue;
-    if (owner) {
+    const c=state.controls?.['o'+organization.id],successor=c?.successor;
+    if(organization.removed)continue;
+    if(owner&&!successor){
       const linked = organization.staff.find(p=>sameIdentity(p.entra,identity));
       memberships[organization.id] = {role:'owner',roles:['owner'],grants:rights(['owner'],organization),staffId:linked?.id};
+      continue;
+    }
+    if(identity.independent||owner){
+      const p=organization.staff.find(p=>c?.links?.['u'+p.id]===identity.tenantId+'/'+identity.objectId&&enabled(p,organization));
+      if(p){
+       const ids=assigned(p);
+       memberships[organization.id]={organizationOwner:p.id===successor,staffId:p.id,role:ids.includes('admin')?'admin':ids[0],roles:ids,grants:rights(ids,organization)};
+      }
       continue;
     }
     if(identity.local&&organization.id!==identity.org)continue;
@@ -162,7 +170,8 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
     requireValue(incoming && Array.isArray(incoming.staff) && incoming.staff.every(p=>p && localId(p.id) && (!p.roles||Array.isArray(p.roles))), 'Invalid staff changes.');
     const previous = before.get(incoming?.id);
     const grant = access.memberships[incoming?.id];
-    const full = access.owner || grant?.role==='admin';
+    const platformWorkspace=access.owner&&(!previous||grant?.role==='owner');
+    const full = platformWorkspace || grant?.role==='admin';
     const has = name => grant?.grants?.includes(name);
     requireValue(full || has('directory') || has('publish'),'Organization access is required.');
     if (!full) {
@@ -195,7 +204,7 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
       incoming=patch;
     }
     validateOrganizations([incoming]);
-    if(!access.owner) {
+    if(!platformWorkspace&&!grant?.organizationOwner) {
       requireValue(JSON.stringify(incoming.customRoles||[])===JSON.stringify(previous.customRoles||[]),'Only the owner can configure custom roles.');
       for(const person of incoming.staff) {
         const old=previous.staff.find(p=>p.id===person.id);
@@ -203,7 +212,7 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
           requireValue(JSON.stringify(old)===JSON.stringify(person),'Owner identity is protected.');
       }
     }
-    if (!access.owner) {
+    if (!platformWorkspace&&!grant?.organizationOwner) {
       requireValue(previous && incoming.name === previous.name && incoming.removed === previous.removed, 'Only the application owner can change organization availability or names.');
       const sameTenant = incoming.entraSettings?.tenantId?.toLowerCase() === previous.entraSettings?.tenantId?.toLowerCase();
       requireValue(sameTenant, 'Only the application owner can change an organization’s tenant.');

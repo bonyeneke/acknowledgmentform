@@ -245,3 +245,4 @@ dialog{box-shadow:0 20px 90px #102f4833}
 button.lifeDanger{border-color:#e3b2b2;background:#fff7f6}
 #organizationList .card{flex-wrap:wrap;gap:14px}
 #organizationList .actions{flex-wrap:wrap;flex-shrink:1}
+header .hubLink{background:#fff;color:#145985;text-decoration:none;padding:9px 14px;border-radius:9px;font-weight:650}

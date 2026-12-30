@@ -34,10 +34,15 @@ try {
   if(error.status===403){const a=document.createElement('a');a.href='/signin.html';a.textContent='Use a different account';$('notice').append(a)}
   throw error;
 }
+const routeParams=new URLSearchParams(location.search);
+if((session.owner||session.personal)&&!routeParams.has('workspace')&&!routeParams.has('manage')&&location.hash!=='#organizations'){
+ location.replace('/workspaces.html');
+ await new Promise(()=>{});
+}
 const organizations = session.organizations;
 const availableOrganizations = () => organizations.filter((organization) => !organization.removed);
 const emptyOrganization = {id: '', name: '', staff: [], docs: [], assignments: [], log: []};
-let data = availableOrganizations()[0] || emptyOrganization;
+let data = availableOrganizations().find(o=>o.id===routeParams.get('workspace'))||availableOrganizations()[0] || emptyOrganization;
 const membership = (id = data.id) => session.memberships[id] || (session.owner ? {role:'owner',roles:['owner'],grants:Object.keys(permissions)} : {});
 let currentStaff = membership().staffId || '';
 let saveQueue = Promise.resolve();
@@ -115,7 +120,7 @@ function node(tag, value, className) {
 }
 
 function save(message) {
-  const changes = structuredClone(organizations.filter(item => session.owner || item.id===data.id));
+  const changes = structuredClone(organizations.filter(item => item.id===data.id&&(!session.owner||membership().role==='admin'||grants().includes('publish')||grants().includes('directory'))||session.owner&&(!session.memberships[item.id]||session.memberships[item.id].role==='owner')));
   $('notice').textContent = 'Saving…';
   render();
   saveQueue = saveQueue.then(async () => {
@@ -141,7 +146,7 @@ function save(message) {
 $('switchView').onclick = () => view(document.body.classList.contains('admin-mode'));
 function view(personalView = false) {
   const role = membership().role;
-  const isAdmin = grants().length>0 && !personalView;
+  const isAdmin = (grants().length>0||session.owner&&routeParams.has('manage')) && !personalView;
   $('switchView').hidden = !grants().length || !membership().staffId;
   $('switchView').textContent = isAdmin ? 'My acknowledgments' : 'Administration';
   document.body.classList.toggle('admin-mode', isAdmin);
@@ -441,6 +446,8 @@ function grants(){return membership().grants || [];}
 function roleLabel(){return membership().organizationOwner?'Organization Owner':currentRole()==='owner'?'Application Owner':labels(membership().roles||['staff']);}
 function currentRole() { return membership().role; }
 function canOpenSection(section) {
+  if(section==='adminOrganizations')return session.owner;
+  if(section==='adminRoles'&&membership().organizationOwner)return true;
   return canVisit(currentRole(),section,grants());
 }
 
@@ -693,9 +700,9 @@ function renderOrganizations(){
    details.append(node('small','Reminders '+cadence(notificationSettings(org))));
    button('View staff',()=>{switchOrganization(org,'Viewing '+org.name);showAdminSection('staffRoster')});
    button('Settings',()=>{if(data!==org)switchOrganization(org,'Viewing '+org.name);showAdminSection('adminSettings')});
-   button('Edit name',()=>openOrganizationForm(org));
+   if(session.memberships[row.id]?.role==='owner')button('Edit name',()=>openOrganizationForm(org));
   }
-  const options={active:['suspend','archive',...(org?['leave']:[]),'delete'],suspended:['restore','archive','delete'],archived:['restore','delete'],pending:['restore']};
+  const options={active:['suspend','archive',...(org&&!row.left?['leave']:[]),'delete'],suspended:['restore','archive','delete'],archived:['restore','delete'],pending:['restore']};
   for(const action of options[row.status]){
    const b=button(lifeLabels[action],()=>reviewAction(row,org,action));
    if(action==='delete')b.className='lifeDanger';
@@ -934,7 +941,7 @@ function editGrants(person){
 }
 function renderCustomRoles(){
   $('newRole').disabled=!data.id;
-  if(currentRole()!=='owner') return;
+  if(currentRole()!=='owner'&&!membership().organizationOwner) return;
   const list=data.customRoles||[];
   $('roleList').replaceChildren(...(list.length?list.map(role=>{
     const card=node('div','','card'),info=node('div'),actions=node('div','','actions');
@@ -952,7 +959,7 @@ function renderCustomRoles(){
 }
 $('newRole').onclick=()=>editCustom();
 function editCustom(role){
-  if(currentRole()!=='owner') return;
+  if(currentRole()!=='owner'&&!membership().organizationOwner) return;
   $('roleError').textContent='';
   $('roleName').value=role?.name||'';
   choices('permissionList',permissions,role?.permissions||[]);
@@ -986,7 +993,7 @@ function renderAccessRights() {
     const identity = node('td', person.name);
     identity.append(node('small', (person.email || 'Email missing')+' · '+loginNames[loginMethod(person)]));
     const roleCell = node('td');
-    if (membership().protectedId===person.id || (session.owner && membership().staffId===person.id)) {
+    if (membership().protectedId===person.id || (membership().organizationOwner&&membership().staffId===person.id) || (session.owner && membership().staffId===person.id)) {
       row.append(identity,node('td','Application Owner'),node('td','Protected'));
       return row;
     }
@@ -1987,4 +1994,4 @@ document.querySelectorAll('[data-close]').forEach((button) => {
 loadOrganizationSettings();
 view();
 
-if(session.owner&&(!data.id||location.hash==='#organizations'))showAdminSection('adminOrganizations');
+if(session.owner&&(!data.id||routeParams.has('manage')||location.hash==='#organizations'))showAdminSection('adminOrganizations');

@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create account · Staff Acknowledgments</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="signin.css">
+<main class="login"><section class="panel">
+<div class="loginBrand"><span>✓</span> Staff Acknowledgments</div>
+<h1>Create account</h1><p>Verify your work email, then create a workspace or ask to join one. You’ll need an authenticator app.</p>
+<form id="register">
+<label>Full name<input name="name" maxlength="150" autocomplete="name" required></label>
+<label>Work email<input name="email" type="email" maxlength="254" autocomplete="email" required></label>
+<div hidden id="finish">
+<label>Eight-digit verification code<input name="code" pattern="[0-9]{8}" inputmode="numeric" autocomplete="one-time-code"></label>
+<label>Choose a password<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256"></label>
+<small>Use at least eight characters including a letter and number.</small>
+</div>
+<button class="primary" id="next">Send verification code</button><button type="button" hidden id="again">Resend code</button>
+</form><p role="status" id="result"></p>
+<nav><a href="/signin.html">Back to sign in</a></nav>
+</section></main><script type="module" src="register.js"></script></html>
