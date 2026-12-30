@@ -203,10 +203,10 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   }
   if(action==='password'||action==='reset'){
    const password=input.password;
-   if(typeof password!=='string'||password.length<12||password.length>256)return send(400,{error:'Use a password of 12 to 256 characters.'});
+   if(typeof password!=='string'||password.length<8||password.length>256)return send(400,{error:'Use a password of 8 to 256 characters.'});
    if(action==='password'&&!rec.hash)return nope();
-   if(action==='reset'&&([...password].length<12||! /\p{L}/u.test(password)||! /\p{Nd}/u.test(password)))
-    return send(400,{error:'Use at least 12 characters including a letter and a number.'});
+   if(action==='reset'&&([...password].length<8||! /\p{L}/u.test(password)||! /\p{Nd}/u.test(password)))
+    return send(400,{error:'Use at least 8 characters including a letter and a number.'});
    if(busy>=2)return wait();
    busy++;
    try{

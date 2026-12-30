@@ -42,13 +42,19 @@ test('Local password setup, reset, old sessions, external origin and reauthentic
  assert.equal((await call('/auth/reset',{...pw,password,code:token})).status,401);
  const login=await call('/auth/password',{...pw,password,verify:true});
  assert.equal(login.status,200);
- const session=await call('/api/session',null,login.cookie);
+ assert.equal((await call('/api/session',null,login.cookie)).status,428);
+ const {data:{secret,ticket}}=await call('/auth/enrol',{},login.cookie);
+ const bits=Array.from(secret,c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
+ const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));
+ const verified=await call('/auth/factor',{ticket,code:authenticator(key,Math.floor(f.time()/30000))},login.cookie);
+ assert.equal(verified.status,200);
+ const session=await call('/api/session',null,verified.cookie);
  assert.equal(session.data.provider,'password');assert.ok(session.data.fresh);
  assert.equal(session.data.organizations[0].staff.length,1);
  f.advance(61000);
  const again=await code(pw,'reset');
  assert.equal((await call('/auth/reset',{...pw,password:password+'x',code:again})).status,200);
- assert.equal((await call('/api/session',null,login.cookie)).status,401);
+ assert.equal((await call('/api/session',null,verified.cookie)).status,401);
  assert.equal((await call('/auth/password',{...pw,password})).status,401);
 });
 test('Email OTP is single-use, bound to organisation and method, and blocked on disable',async t=>{
@@ -167,12 +173,15 @@ test('Sign-in links require the matching mailbox, expire and cannot be reused or
  f.advance(610000);
  assert.equal((await redeem(expired)).status,401);
 });
-test('New passwords require 12 characters, a letter and a number',async t=>{
+test('New passwords require 8 characters, a letter and a number',async t=>{
  const f=await setup(t),code=await f.code(pw,'reset');
  const reset=password=>f.call('/auth/reset',{...pw,password,code});
- for(const invalid of ['abcdefghij1','abcdefghijkl','123456789012','a'.repeat(256)+'1'])
+ for(const invalid of ['abcdef1','abcdefghijkl','123456789012','a'.repeat(256)+'1'])
   assert.equal((await reset(invalid)).status,400);
- const password='abcdefghijk1';
+ const password='abcdefg1';
  assert.equal((await reset(password)).status,200);
- assert.equal((await f.call('/auth/password',{...pw,password})).status,200);
+ const login=await f.call('/auth/password',{...pw,password});
+ assert.equal(login.status,200);
+ assert.equal((await f.call('/api/session',null,login.cookie)).status,428);
+ assert.equal((await f.call('/auth/factor',{code:'invalid'},login.cookie)).status,401);
 });

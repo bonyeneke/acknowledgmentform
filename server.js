@@ -134,7 +134,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       const privileged=access.owner||state.organizations.some(o=>{
         const g=access.memberships[o.id];return g&&(g.grants.length||delegated(state,o,g));
       });
-      if(security&&privileged&&!identity.mfa)return send(response,428,{error:'Authenticator verification required.'});
+      if(security&&(privileged||identity.provider==='password')&&!identity.mfa)return send(response,428,{error:'Authenticator verification required.'});
       const routeAudit=pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/evidence$/i);
       if(routeAudit&&method==='POST'){
         const o=state.organizations.find(o=>o.id===routeAudit[1]&&!o.removed),g=o&&access.memberships[o.id];

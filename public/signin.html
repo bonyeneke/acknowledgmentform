@@ -22,8 +22,8 @@
 <form id="login" hidden>
 <label>Sign-in method<select id="mode"><option value="password">Email and password</option><option value="otp">Email one-time code</option><option value="reset">Set or reset password</option></select></label>
 <div id="mail" hidden><button type="button" id="send">Send email code</button><label>Eight-digit email code<input id="code" inputmode="numeric" pattern="[0-9]{8}" autocomplete="one-time-code"></label></div>
-<label id="pwd">Password<input type="password" id="password" autocomplete="current-password" minlength="12" aria-describedby="hint" maxlength="256"></label>
-<small id="hint" hidden>Use 12 to 256 characters with at least one letter and one number. Symbols are optional.</small>
+<label id="pwd">Password<input type="password" id="password" autocomplete="current-password" minlength="8" aria-describedby="hint" maxlength="256"></label>
+<small id="hint" hidden>Use 8 to 256 characters with at least one letter and one number. Symbols are optional. You will also need an authenticator app.</small>
 <button id="submit" class="primary">Sign in</button><button id="forgot" type="button">Set or reset password</button></form><nav id="links" hidden><a href="?manual=1" id="fallback">Use another organisation</a></nav><nav><a id="back" hidden href="/signin.html">Back to sign in</a></nav></div>
 <form id="factor" hidden><div id="setup" hidden><p>Scan with an authenticator app or enter this setup key manually. Keep it private.</p><canvas id="qr"></canvas><code id="secret"></code><p>Save this one-time recovery key in your password manager before continuing. Use it if you lose your authenticator.</p><code id="backup"></code></div>
 <label>Authenticator code or recovery key<input id="totp" autocomplete="one-time-code" pattern="[0-9]{6}|[0-9a-f]{32}" required></label>
