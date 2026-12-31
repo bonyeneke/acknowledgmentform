@@ -9,7 +9,7 @@ async function fixture(t){
  const dir=await mkdtemp('/tmp/invite-test-');
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const storage=testStorage(dir),o={id:'one',name:'One',entraSettings:{tenantId:'tenant'},staff:['a','b','m','c','disabled'].map(id=>({name:id,id,email:id+'@example.org',entraVerified:id!=='disabled',entra:{objectId:id,tenantId:'tenant'},roles:id==='c'?['compliance']:['staff'],manager:'m',officer:'c'}))};
- const f={o,now:Date.now(),messages:[]};
+ const f={o,storage,now:Date.now(),messages:[]};
  let rev=null;
  f.save=async()=>rev=await storage.write('state.json',Buffer.from(JSON.stringify({organizations:[o]})),rev);
  await f.save();
@@ -90,4 +90,32 @@ test('Roster distinguishes uninvited, queued, sent, retry, active and disabled',
  assert.equal(rosterAction(true,{first:1}),'Active ✓');
  assert.equal(rosterAction(false,{pendingInvitation:true}),'Send invitation');
  assert.equal(rosterAction(false,{first:1}),'Enable account');
+});
+test('Own account and activated staff are excluded from individual and bulk queues',async t=>{
+ const f=await fixture(t);
+ const manage=ids=>f.service.manage(f.o,{...admin,staffId:'a'},{ids},{},{email:'C@example.org'});
+ await f.service.login(f.o,f.o.staff[1],f.now);
+ assert.equal((await manage(['a'])).count,0);
+ const book=await manage(['a','b','c','m']);
+ assert.equal(book.count,1);
+ assert.equal(book.rows.a.self,true);
+ assert.equal(book.rows.c.self,true);
+ await f.run();
+ assert.deepEqual(f.messages.map(m=>m.to),[['m@example.org']]);
+ const {rosterAction}=await import('../public/activation.js');
+ assert.equal(rosterAction(true,null,true),'You');
+ assert.equal(rosterAction(true,null),'Checking status…');
+ assert.equal(rosterAction(true,book.rows.a),'You');
+ assert.equal(rosterAction(true,book.rows.b),'Active ✓');
+});
+test('Restore prior login evidence and exclude self from automatic invitations',async t=>{
+ const f=await fixture(t);
+ const rows={ub:{identity:'tenant/b',history:[{at:f.now-5},{at:f.now-10}]}};
+ await f.storage.write('activation/one',Buffer.from(JSON.stringify({rows,settings:{...defaults,auto:true}})),null);
+ const book=await f.service.manage(f.o,{...admin,staffId:'a'},{ids:['a','b']},{});
+ assert.equal(book.rows.b.first,f.now-10);
+ assert.equal(book.rows.b.last,f.now-5);
+ assert.equal(book.count,0);
+ await f.run();
+ assert.deepEqual(f.messages.map(m=>m.to[0]).sort(),['c@example.org','m@example.org']);
 });

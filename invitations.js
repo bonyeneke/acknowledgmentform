@@ -10,7 +10,12 @@ const valid=(p,o)=>enabled(p,o)&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(p
 function entry(b,p){
  const k='u'+p.id;
  if(b.rows[k]?.identity!==identity(p))b.rows[k]={identity:identity(p)};
- return b.rows[k];
+ const r=b.rows[k];
+ if(!r.first){
+  const times=[r.last,...(r.history||[]).map(h=>h.at)].filter(t=>Number.isFinite(t)&&t>0);
+  if(times.length){recordLogin(r,Math.min(...times));r.last=Math.max(...times)}
+ }
+ return r;
 }
 export function invitations({storage,origin,deliver,clock=Date.now}){
  async function change(o,fn){
@@ -23,11 +28,11 @@ export function invitations({storage,origin,deliver,clock=Date.now}){
    catch(e){if(!(e instanceof Conflict)||attempt>=6)throw e}
   }
  }
- function sync(b,o){
+ function sync(b,o,self=()=>false){
   for(const p of o.staff){
    const r=entry(b,p),ok=!!valid(p,o);
-   if((p.initialInvite??b.settings.auto)&&ok&&!r.enabled&&!r.sent&&!r.failed)queue(r,clock());
-   if(!ok){delete r.queued;delete r.links}
+   if(!self(p)&&(p.initialInvite??b.settings.auto)&&ok&&!r.enabled&&!r.sent&&!r.failed)queue(r,clock());
+   if(!ok||self(p)){delete r.queued;delete r.links}
    r.enabled=ok;
   }
  }
@@ -36,11 +41,12 @@ export function invitations({storage,origin,deliver,clock=Date.now}){
   if(!r.history?.some(h=>h.at===at))r.history=[{at,provider,mfa},...(r.history||[])].slice(0,100);
   recordLogin(r,at);
  });
- async function manage(o,grant,input,owner){
+ async function manage(o,grant,input,owner,actor={}){
+  const self=p=>p.id===grant.staffId||!!(actor.email&&p.email?.toLowerCase()===actor.email.toLowerCase());
   const admin=['owner','admin'].includes(grant.role),directory=grant.grants.includes('directory');
   const people=o.staff.filter(p=>admin||!directory||ordinary(p)&&identity(p)!==identity({entra:owner}));
   return change(o,b=>{
-   sync(b,o);
+   sync(b,o,self);
    let count=0;
    if(input){
     if(!directory)throw new BadRequest('Directory access required.');
@@ -52,12 +58,12 @@ export function invitations({storage,origin,deliver,clock=Date.now}){
     }else{
      if(!Array.isArray(input.ids)||!deliver)throw new BadRequest('Email service unavailable.');
      const ids=new Set(input.ids);
-     for(const p of people)if(ids.has(p.id)&&valid(p,o)&&queue(entry(b,p),clock()))count++;
+     for(const p of people)if(!self(p)&&ids.has(p.id)&&valid(p,o)&&queue(entry(b,p),clock()))count++;
     }
    }
    return {count,settings:b.settings,rows:Object.fromEntries(people.map(p=>{
     const {identity,links,lease,...r}=entry(b,p);
-    return [p.id,directory?r:{first:r.first,last:r.last}];
+    return [p.id,directory?{...r,self:self(p)}:{first:r.first,last:r.last}];
    }))};
   });
  }

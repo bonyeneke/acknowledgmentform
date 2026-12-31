@@ -219,6 +219,7 @@ async function loadActivation(reset=false,focus){
   $('ivDept').replaceChildren(new Option('All departments',''),...departments().map(x=>new Option(x,x)));
  }
  ivOrg=org;
+ if(roster){ivState=null;renderRoster()}
  try{
   const book=await activationRequest(org);
   if(gen!==ivGeneration||org!==data)return;
@@ -238,7 +239,9 @@ async function loadActivation(reset=false,focus){
     const r=book.rows[focus];
     $('ivMessage').textContent=(org.staff.find(p=>p.id===focus)?.name||'Staff member')+' · '+(r?.first?'Already activated':r?.queued?'Invitation already queued':'Check work email and sign-in access');
   }
- }catch(e){if(roster)$('notice').textContent='Could not refresh invitation status. '+e.message;$('ivMessage').textContent=e.message;$('ivSummary').textContent=e.message}
+ }catch(e){
+  if(gen!==ivGeneration||org!==data)return;
+  if(roster){ivState={rows:{},failed:true};renderRoster();$('notice').textContent='Could not refresh invitation status. '+e.message}$('ivMessage').textContent=e.message;$('ivSummary').textContent=e.message}
 }
 function displayInvites(){
  if(!ivState||data!==ivOrg)return;
@@ -249,7 +252,7 @@ function displayInvites(){
   const r=rec(p);
   return matches(p,{department:dept})&&(selected==='All active staff'||(selected==='Never signed in'?!r.first:selected==='No recorded click'?r.sent&&!r.first&&!r.clicked:selected==='Link opened'?r.clicked&&!r.first:stage(r)===selected));
  });
- const can=p=>!rec(p).first&&!rec(p).queued&&(demoMode||rec(p).enabled);
+ const can=p=>p.id!==membership().staffId&&!rec(p).self&&!rec(p).first&&!rec(p).queued&&(demoMode||rec(p).enabled);
  const eligible=people.filter(can);
  const activated=all.filter(p=>rec(p).first).length;
  $('ivStats').replaceChildren(...[['Active',all.length],['Invited',all.filter(p=>rec(p).sent).length],['No recorded click',all.filter(p=>rec(p).sent&&!rec(p).first&&!rec(p).clicked).length],['Opened · no login',all.filter(p=>rec(p).clicked&&!rec(p).first).length],['Activated',activated],['Failed',all.filter(p=>rec(p).failed).length],['Activation',all.length?Math.round(100*activated/all.length)+'%':'—']].map(([label,n])=>{
@@ -910,10 +913,10 @@ function renderRoster() {
     if(blocked)actions.append(node('small',blocked));
     else {
       const org=data;
-      const rowState=org===ivOrg?ivState?.rows[person.id]:null;
-      const label=rosterAction(person.entraVerified,rowState);
+      const rowState=org===ivOrg&&ivState?(ivState.rows[person.id]||{unavailable:true}):null;
+      const label=rosterAction(person.entraVerified,rowState,person.id===membership().staffId);
       const invite=node('button',label);
-      invite.disabled=label==='Active ✓'||label==='Queued';
+      invite.disabled=['You','Checking status…','Status unavailable','Active ✓','Queued'].includes(label);
       invite.onclick=async()=>{
         await saveQueue;
         if(saveFailed||org!==data)return;
@@ -936,6 +939,21 @@ function renderRoster() {
         }catch(err){invite.disabled=false;$('notice').textContent=err.message}
       };
       actions.append(invite);
+      if(label==='Active ✓'&&loginMethod(person)==='password'){
+        const reset=node('button','Send password reset');
+        reset.onclick=async()=>{
+          if(org!==data||!confirm('Send a password reset code to '+person.email+'?'))return;
+          reset.disabled=true;
+          try{
+            const response=await fetch('/auth/code',{method:'POST',headers:{'Content-Type':'application/json','X-Acknowledgment-Request':'1'},
+              body:JSON.stringify({org:org.id,email:person.email,purpose:'reset'})});
+            const result=await response.json();
+            $('notice').textContent=result.message||result.error||'Check the reset request status.';
+          }catch{$('notice').textContent='Could not confirm the reset request.'}
+          finally{reset.disabled=false}
+        };
+        actions.append(reset);
+      }
     }
     const name = node('td', person.name);
     name.append(node('small',loginNames[loginMethod(person)]+(loginPolicy(data).includes(loginMethod(person))?'':' · Blocked by policy')));

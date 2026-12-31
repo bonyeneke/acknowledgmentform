@@ -1,6 +1,9 @@
 export const defaults={auto:false,remind:true,escalate:true,expiry:7,rate:10};
 const day=86400000;
-export function rosterAction(enabled,row){
+export function rosterAction(enabled,row,self=false){
+ if(self||row?.self)return 'You';
+ if(!row)return 'Checking status…';
+ if(row.unavailable)return 'Status unavailable';
  if(!enabled)return row?.pendingInvitation?'Send invitation':'Enable account';
  if(row?.first)return 'Active ✓';
  if(row?.queued&&!row.failed)return 'Queued';

@@ -150,6 +150,15 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
 
       if(security&&!identity.mfa&&(identity.personalMfa||requirements(state,access,identity).length))
         return send(response,428,{error:'Authenticator verification required.'});
+      const isSelf=(g,p)=>p&&(p.id===g?.staffId||!!(identity.email&&identity.email.toLowerCase()===p.email?.toLowerCase()));
+      if(method==='GET'&&(pathname==='/api/session'||pathname==='/api/workspaces')){
+        for(const org of state.organizations){
+          const g=access.memberships[org.id];
+          if(!g||org.removed||!identity.issued)continue;
+          const p=org.staff.find(x=>x.id===g.staffId);
+          if(p)await activation.login(org,p,identity.issued,identity.local?methods[identity.provider]:'Microsoft Entra ID',identity.mfa===true);
+        }
+      }
       if(pathname==='/api/workspaces'){
         if(method==='GET')return send(response,200,{revision,...dashboard(state,identity,access)});
         if(method==='POST'){
@@ -174,8 +183,6 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         for(const org of state.organizations){
           const g=access.memberships[org.id];
           if(g&&delegated(state,org,g))g.grants.push('evidence');
-          const person=org.staff.find(p=>p.id===access.memberships[org.id]?.staffId);
-          if(person&&identity.issued&&!org.removed)await activation.login(org,person,identity.issued,identity.local?methods[identity.provider]:'Microsoft Entra ID',identity.mfa===true);
         }
         return send(response, 200, {revision, hasEntra:security?.hasEntra??true, provider:identity.provider||"entra",org:identity.org,tenantId:identity.tenantId, ...(identity.fresh?{fresh:identity.fresh}:{}), personal:independent(identity),...access,...(access.owner?{directory:overview(state)}:{}), organizations: projectState(state, access, ownerIdentity)});
       }
@@ -200,6 +207,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
           p.entraVerified=true;
           if((sendEmail&&!mail?.activation)||!enabled(p,o)||!/^([^\s@,;<>]+)@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(p.email||''))
             throw new BadRequest('Check email service, work address and sign-in settings before inviting.');
+          if(sendEmail&&isSelf(grant,p))throw new BadRequest('You cannot invite yourself.');
           p.initialInvite=sendEmail;
         }
         protectOwners(state,organizations);
@@ -241,7 +249,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         const grant=org&&access.memberships[org.id];
         if(!grant||!(grant.grants.includes('directory')||method==='GET'&&grant.grants.includes('reports')))return send(response,403,{error:'Insufficient permissions.'});
         const input=method==='POST'?await jsonBody(request):null;
-        const book=await activation.manage(org,grant,input,ownerIdentity);
+        const book=await activation.manage(org,grant,input,ownerIdentity,identity);
         if(method==='GET'&&grant.grants.includes('directory')){
           const pending=pendingLocalStaff(state,org);
           for(const p of org.staff){
@@ -271,12 +279,12 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       const protectedAccount = person => person?.entra?.tenantId?.toLowerCase()===ownerIdentity.tenantId && person?.entra?.objectId?.toLowerCase()===ownerIdentity.objectId;
       if (type==='invite' && method==='POST') {
         const person=organization.staff.find(p=>p.id===id);
-        if (!grant.grants.includes('directory') || organization.removed || !person ||
+        if (!grant.grants.includes('directory') || organization.removed || !person || isSelf(grant,person) ||
           (!admin && !ordinary(person)) || (!access.owner && protectedAccount(person))) return send(response,403,{error:'Invitation unavailable.'});
         if(!mail) return send(response,503,{error:'Email service is disabled.'});
         if(!enabled(person,organization) ||
           !person.email || /[,;<>]/.test(person.email)) throw new BadRequest('Verify sign-in and work email first.');
-        const result=await activation.manage(organization,grant,{ids:[id]},ownerIdentity);
+        const result=await activation.manage(organization,grant,{ids:[id]},ownerIdentity,identity);
         return send(response,200,{queued:result.count});
       }
       if (type === 'staff-access' && method === 'PUT') {
@@ -296,7 +304,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
           throw new BadRequest('Link the staff member to an account in this organization’s Entra tenant first.');
         }
         if(data.invite===true){
-          if(!data.enabled||staff.entraVerified||!mail?.activation||!enabled({...staff,entraVerified:true},organization)||
+          if(isSelf(grant,staff)||!data.enabled||staff.entraVerified||!mail?.activation||!enabled({...staff,entraVerified:true},organization)||
              !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(staff.email||''))
             throw new BadRequest('Check staff status, email and sign-in settings before inviting.');
           log(state,organization,identity,'Staff invitation requested',JSON.stringify([id]));
@@ -308,7 +316,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         const saved={revision:await storage.write(stateKey,encode(state),revision),verified:staff.entraVerified};
         if(data.invite===true){
           try{
-            const result=await activation.manage(organization,grant,{ids:[id]},ownerIdentity);
+            const result=await activation.manage(organization,grant,{ids:[id]},ownerIdentity,identity);
             const row=result.rows[id];
             saved.invitation=row?.first?'Already activated':row?.queued?'Invitation queued':'Check Invitations for status';
             void mail.tick?.();
