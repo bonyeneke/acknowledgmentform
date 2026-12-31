@@ -443,7 +443,7 @@ $('evForm').onsubmit=e=>{
 
 const adminNavigation = Array.from(document.querySelectorAll('.admin-nav button[aria-controls]'));
 function grants(){return membership().grants || [];}
-function roleLabel(){return membership().organizationOwner?'Organization Owner':currentRole()==='owner'?'Application Owner':labels(membership().roles||['staff']);}
+function roleLabel(){return membership().organizationOwner?'Organization Owner':currentRole()==='owner'?'Platform Owner':labels(membership().roles||['staff']);}
 function currentRole() { return membership().role; }
 function canOpenSection(section) {
   if(section==='adminOrganizations')return session.owner;
@@ -642,7 +642,7 @@ function render() {
   }) : [node('li', 'No notifications recorded yet.')]));
 }
 
-const lifeLabels={suspend:'Suspend',archive:'Archive',delete:'Schedule deletion',restore:'Restore',leave:'Transfer and leave'};
+const lifeLabels={suspend:'Suspend',archive:'Archive',delete:'Schedule deletion',restore:'Restore',leave:'Request transfer and leave'};
 function reviewAction(row,org,action){
  const dialog=$('lifeDialog'),form=$('lifeForm'),leaving=action==='leave',sensitive=leaving||action==='delete';
  form.reset();
@@ -652,7 +652,7 @@ function reviewAction(row,org,action){
   archive:'Close this workspace and retain its records. Restore it to resume access and reminders.',
   restore:'Reactivate the workspace and resume staff access and scheduled messages. Any pending deletion will be cancelled.',
   delete:'Access stops immediately. After 30 days the app will permanently erase this workspace, its files, responses, audit records and local credentials. External copies and database backups are separate. Restore before the deadline to cancel.',
-  leave:'Transfer ownership to an enabled administrator who has enrolled an authenticator. You will lose workspace access. You will retain platform controls, including suspension and deletion.'
+  leave:'An administrator with an authenticator must accept within seven days. You keep access until acceptance, then leave the workspace. You will retain platform controls, including suspension and deletion.'
  }[action];
  $('lifeNext').replaceChildren(new Option('Select an administrator',''));
  if(leaving)for(const p of org.staff){
@@ -662,7 +662,7 @@ function reviewAction(row,org,action){
  $('lifeNext').required=leaving;$('lifeOwner').hidden=!leaving;
  $('lifeChecks').hidden=!sensitive;
  $('lifeConfirm').required=$('lifeCode').required=sensitive;
- $('lifeNotice').textContent=leaving?'I have confirmed the transfer with the new owner.':'I have reviewed retention obligations and confirmed that no hold prevents deletion.';
+ $('lifeNotice').textContent=leaving?'I understand I will leave this workspace upon acceptance.':'I have reviewed retention obligations and confirmed that no hold prevents deletion.';
  $('lifeError').textContent=leaving&&$('lifeNext').options.length===1?'Add and enable another administrator before leaving.':'';
  $('lifeSubmit').textContent=lifeLabels[action];
  $('lifeSubmit').disabled=leaving&&$('lifeNext').options.length===1;
@@ -966,7 +966,7 @@ function editCustom(role){
   $('roleForm').onsubmit=e=>{
     e.preventDefault();
     const name=$('roleName').value.trim(), ids=checked('permissionList');
-    const duplicate=Object.entries({...catalog(data),owner:'Application Owner'}).some(([id,n])=>id!==role?.id && n.toLowerCase()===name.toLowerCase());
+    const duplicate=Object.entries({...catalog(data),owner:'Platform Owner',orgOwner:'Organization Owner'}).some(([id,n])=>id!==role?.id && n.toLowerCase()===name.toLowerCase());
     if(!name||duplicate||!ids.length){$('roleError').textContent='Choose a unique name and at least one permission.';return;}
     if(role) Object.assign(role,{name,permissions:ids});
     else (data.customRoles ||= []).push({id:'custom-'+crypto.randomUUID(),name,permissions:ids});
@@ -994,7 +994,7 @@ function renderAccessRights() {
     identity.append(node('small', (person.email || 'Email missing')+' · '+loginNames[loginMethod(person)]));
     const roleCell = node('td');
     if (membership().protectedId===person.id || (membership().organizationOwner&&membership().staffId===person.id) || (session.owner && membership().staffId===person.id)) {
-      row.append(identity,node('td','Application Owner'),node('td','Protected'));
+      row.append(identity,node('td',membership().organizationOwner?'Organization Owner':'Platform Owner'),node('td','Protected'));
       return row;
     }
     const role = node('button',labels(assigned(person)));

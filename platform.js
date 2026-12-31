@@ -1,8 +1,9 @@
+import {govern,securityView} from './governance.js';
 import {kind,mailbox,manageDomain,listDomains,providers,suggestion,findVerified,proof,similar,nameKey} from './domains.js';
 import {randomUUID} from 'node:crypto';
 import {BadRequest,validateOrganizations} from './records.js';
 import {control,overview} from './lifecycle.js';
-import {assigned} from './public/roles.js';
+import {assigned,catalog} from './public/roles.js';
 import {enabled} from './public/methods.js';
 import {log} from './audit.js';
 import {Conflict} from './storage.js';
@@ -57,14 +58,14 @@ export function dashboard(state,id,access){
  const workspaces=state.organizations.flatMap(o=>{
   const g=access.memberships[o.id];if(!g)return [];
   const c=control(state,o.id);
-  return [{id:o.id,name:o.name,role:owner(g)?'Organization owner':g.role,admin:admin(g),owner:!!owner(g),
+  return [{id:o.id,name:o.name,role:owner(g)?'Organization Owner':g.role==='admin'?'Organization Administrator':(catalog(o)[g.role]||g.role),admin:admin(g),owner:!!owner(g),
    ...(owner(g)?{domains:listDomains(state,o,true)}:{}),
    linked:c.links?.['u'+g.staffId]===me,
    ...(admin(g)?{plan:plan(state,o),used:seats(o),requests:requests.filter(r=>r.org===o.id&&r.status==='pending').map(({key,name,email,created})=>({key,name,email,created})),
     events:(state.audit?.['o'+o.id]||[]).slice(-50).reverse().map(({at,action,actor})=>({at,action,actor})),
     candidates:owner(g)?o.staff.filter(p=>enabled(p,o)&&assigned(p).includes('admin')&&p.id!==g.staffId).map(p=>({id:p.id,name:p.name,email:p.email})):[]}:{} )}];
  });
- const result={suggestion:suggestion(state,id,access),workspaces,personal:independent(id),platform:access.owner,
+ const result={security:securityView(state,access,id),suggestion:suggestion(state,id,access),workspaces,personal:independent(id),platform:access.owner,
   name:accounts.find(a=>id.independent&&a.id===id.objectId)?.name||id.email,
   requests:requests.filter(r=>r.actor===me).map(({key,status,created,label,type})=>({key,status,created,label,type}))};
  if(access.owner){
@@ -105,6 +106,8 @@ function create(state,r){
 export async function update({state,revision,storage,security,identity:id,access,input,lookup}){
  if(input.revision!==revision)throw new Conflict('Workspace changed. Refresh and retry.');
  const {action}=input,me=actor(id),platform=access.owner;
+ if(['policy','transfer','recovery','accept','decline','cancel'].includes(action))
+  return govern({state,revision,storage,security,identity:id,access,input});
  const requests=state.requests??=[];state.controls??={};
  const account=state.accounts?.find(a=>id.independent&&a.id===id.objectId);
  const pending=requests.find(r=>r.key===input.key&&r.status==='pending');
@@ -185,21 +188,13 @@ export async function update({state,revision,storage,security,identity:id,access
   }
   pending.status=action==='approve'?'approved':'rejected';
   event=(pending.type==='create'?'Organization':'Membership')+' '+pending.status;
- }else if(action==='transfer'||action==='leave'){
+ }else if(action==='leave'){
   check(o&&grant&&!o.removed,'Membership unavailable.');
   const c=controls(o);
-  if(action==='transfer'){
-   check(owner(grant)&&c.successor===grant.staffId,'Current organization owner required.');
-   const next=o.staff.find(p=>p.id===input.target);
-   check(next&&next.id!==grant.staffId&&assigned(next).includes('admin')&&enabled(next,o)&&await security.enrolled(o,next,c.links?.['u'+next.id]),'Choose another administrator who has enrolled MFA.');
-   check(await security.confirm(id,input.code),'Use a fresh authenticator code.');
-   c.successor=next.id;event='Ownership transferred to '+next.id;
-  }else{
-   check(!owner(grant)&&c.links?.['u'+grant.staffId]===me,'Transfer ownership before leaving.');
-   const p=o.staff.find(x=>x.id===grant.staffId);
-   (c.departed??={})['u'+p.id]=true;
-   p.disabled=true;p.entraVerified=false;event='Member left workspace';
-  }
+  check(!owner(grant)&&c.links?.['u'+grant.staffId]===me,'Transfer ownership before leaving.');
+  const p=o.staff.find(x=>x.id===grant.staffId);
+  (c.departed??={})['u'+p.id]=true;
+  p.disabled=true;p.entraVerified=false;event='Member left workspace';
  }else throw new BadRequest('Unknown action.');
  validateOrganizations(state.organizations);
  if(o)log(state,o,id,event,['approve','reject','withdraw'].includes(action)?pending.key:'');

@@ -100,7 +100,7 @@ export function validateOrganizations(organizations) {
     requireValue(Array.isArray(custom) && custom.every(r=>r && localId(r.id) && r.id.startsWith('custom-') &&
       validText(r.name,60) && Array.isArray(r.permissions) && r.permissions.length && r.permissions.every(v=>Object.hasOwn(permissions,v))), 'Invalid custom role.');
     unique(custom,'custom role',r=>r.id);
-    const names = [...Object.values(accessRoles),'Application Owner',...custom.map(r=>r.name)].map(n=>n.trim().toLowerCase());
+    const names = [...Object.values(accessRoles),'Application Owner','Platform Owner','Organization Owner',...custom.map(r=>r.name)].map(n=>n.trim().toLowerCase());
     requireValue(new Set(names).size===names.length,'Choose a unique role name.');
     const entra = organization.entraSettings;
     if (entra) requireValue(directoryId(entra.tenantId) && directoryId(entra.groupId), 'Invalid Entra settings.');
@@ -213,9 +213,9 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
       }
     }
     if (!platformWorkspace&&!grant?.organizationOwner) {
-      requireValue(previous && incoming.name === previous.name && incoming.removed === previous.removed, 'Only the application owner can change organization availability or names.');
+      requireValue(previous && incoming.name === previous.name && incoming.removed === previous.removed, 'Only the owner can change organization availability or names.');
       const sameTenant = incoming.entraSettings?.tenantId?.toLowerCase() === previous.entraSettings?.tenantId?.toLowerCase();
-      requireValue(sameTenant, 'Only the application owner can change an organization’s tenant.');
+      requireValue(sameTenant, 'Only the owner can change an organization’s tenant.');
     }
     const oldStaff = new Map((previous?.staff || []).map((person) => [person.id, person]));
     const oldDocs = new Map((previous?.docs || []).map((document) => [document.id, document]));

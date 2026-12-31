@@ -1,3 +1,4 @@
+import {requirements} from './governance.js';
 import {checkNames} from './domains.js';
 import {dashboard,update,guardMemberships,independent} from './platform.js';
 import {change,cleanOrganizations,control,overview,protect,protectOwners} from './lifecycle.js';
@@ -134,22 +135,20 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       const access = accessFor(state, identity, ownerIdentity);
       if (!access.owner && !independent(identity) && !Object.keys(access.memberships).length) return send(response, 403, {error: 'Your account is not enabled for this organisation or method.'});
 
-      const privileged=access.owner||state.organizations.some(o=>{
-        const g=access.memberships[o.id];return g&&(g.grants.length||delegated(state,o,g));
-      });
-      if(security&&(privileged||identity.provider==='password')&&!identity.mfa)return send(response,428,{error:'Authenticator verification required.'});
+      if(security&&!identity.mfa&&(identity.personalMfa||requirements(state,access,identity).length))
+        return send(response,428,{error:'Authenticator verification required.'});
       if(pathname==='/api/workspaces'){
         if(method==='GET')return send(response,200,{revision,...dashboard(state,identity,access)});
         if(method==='POST'){
-          const result=await update({state,revision,identity,security,storage,lookup:domainLookup,input:await jsonBody(request,4096),access});
-          if(result?.sent)return send(response,200,result);
+          const result=await update({state,revision,identity,security,storage,lookup:domainLookup,input:await jsonBody(request,131072),access});
+          if(result)return send(response,200,result);
           return send(response,200,{ok:true});
         }
       }
       if(method==='POST'&&pathname==='/api/admin/lifecycle'){
         if(!access.owner||!identity.mfa||!security)return send(response,403,{error:'Platform owner verification required.'});
-        await change({state,revision,identity,security,storage,input:await jsonBody(request,4096),access});
-        return send(response,200,{ok:true});
+        const result=await change({state,revision,identity,security,storage,input:await jsonBody(request,131072),access});
+        return send(response,200,result||{ok:true});
       }
       const routeAudit=pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/evidence$/i);
       if(routeAudit&&method==='POST'){
@@ -191,7 +190,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       }
 
       if (method === 'POST' && pathname === '/api/admin/migration') {
-        if (!access.owner) return send(response, 403, {error: 'Only the application owner can import a migration backup.'});
+        if (!access.owner) return send(response, 403, {error: 'Only the Platform Owner can import a migration backup.'});
         if (state.organizations.length||state.retired) throw new Conflict('Migration import is available only before creating organization records.');
         const input = await jsonBody(request, migrateLimit);
         const organizations = decodeBackup(input);

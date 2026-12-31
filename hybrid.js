@@ -63,13 +63,13 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   if(!session)return null;
   if(!session.local){
    const id=entra?.identify(req);if(!id)return null;
-   return {...id,mfa:session.mfa===true};
+   return {...id,mfa:session.mfa===true,personalMfa:!!(await load(path(id))).rec.personalMfa};
   }
   const current=await find(session.org,session.email);
   if(!current||current.objectId!==session.objectId)return null;
   const {rec}=await load(path(session));
   if(session.version!==rec.version||session.issued<=(rec.revoked||0))return null;
-  return session;
+  return {...session,personalMfa:!!rec.personalMfa};
  }
  async function limit(name,max,span){
   const k='throttle/'+mac(name);
@@ -211,6 +211,8 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
     return send(200,{reenrol:true});
    }
    if(!rec.factor)rec.recovery=mac(k+'/backup/'+setup.backup);
+   if(input.personal===true)rec.personalMfa=true;
+   if(input.personal===false&&rec.factor)rec.personalMfa=false;
    rec.step=match;rec.factor||=seal(vaultKey,k,{seed:seed.toString('hex'),expires:sealUntil});
    await put(k,rec,rev);
    return send(200,{ok:true},{'Set-Cookie':outCookie({...raw(req),mfa:true})});
@@ -299,5 +301,15 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
   }
   await put(k,{sent:rec.sent},rev);
  }
- return {identify,route,revoke,verifyStorage,hasEntra:!!entra,localKey,enrolled,confirm,sendJoin,verifyJoin};
+ const noticeEmail=ownerMail||env.OWNER_NOTIFICATION_EMAIL;
+ async function notifyOwnership({to,name,event}){
+  const recipients=[...new Set(to.filter(Boolean))];
+  const results=await Promise.allSettled(recipients.map(email=>Promise.resolve().then(()=>{
+   if(!deliver)throw Error('Mail unavailable');
+   return deliver({to:[email],subject:'Staff Acknowledgments ownership update',
+    text:event+' for '+name+'. Sign in to review the request or history in Security settings.\n'+origin+'/workspaces.html#security\nIf this was unexpected, contact your administrator.'});
+  })));
+  return {ok:true,notification:!to[0]||!to[1]||results.some(r=>r.status==='rejected')?'partial':'sent'};
+ }
+ return {identify,route,revoke,verifyStorage,hasEntra:!!entra,localKey,enrolled,confirm,sendJoin,verifyJoin,ownerMail:noticeEmail,notifyOwnership};
 }

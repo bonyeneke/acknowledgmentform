@@ -5,7 +5,7 @@
 <title>Staff Acknowledgments</title>
 <link rel="stylesheet" href="styles.css">
 <body class="admin-mode">
-<header><div class="brand"><span aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z M14 3v5h5 M9 13l2 2 4-4"/></svg></span> Staff Acknowledgments</div><div id="adminToolbar"><div class="organization-bar actions" id="organizationBar"><label for="organization">Organization</label><select id="organization"></select></div></div><nav aria-label="Session"><a href="/workspaces.html" class="hubLink">Workspaces</a><button id="switchView" hidden>My acknowledgments</button><form action="/auth/logout" method="post" class="session-form"><button type="submit">Sign out</button></form></nav></header>
+<header><div class="brand"><span aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z M14 3v5h5 M9 13l2 2 4-4"/></svg></span> Staff Acknowledgments</div><div id="adminToolbar"><div class="organization-bar actions" id="organizationBar"><label for="organization">Organization</label><select id="organization"></select></div></div><nav aria-label="Session"><a href="/workspaces.html" class="hubLink">Workspaces</a><a href="/workspaces.html#security" class="hubLink">Security</a><button id="switchView" hidden>My acknowledgments</button><form action="/auth/logout" method="post" class="session-form"><button type="submit">Sign out</button></form></nav></header>
 <main>
   <div class="intro"><svg class="paper" viewBox="0 0 320 144" aria-hidden="true">
 <g fill="none" stroke="#b4dcea"><circle cx="181" cy="76" r="68"/><circle cx="181" cy="76" r="88"/><circle cx="181" cy="76" r="110"/></g>
@@ -170,7 +170,7 @@
       <form id="signPolicy"><label class="check"><input type="checkbox" value="entra">Microsoft Entra SSO</label>
       <label class="check"><input type="checkbox" value="password">Email and password</label>
       <label class="check"><input type="checkbox" value="otp">Email one-time code</label>
-      <p>Administrators and other privileged users also need an authenticator app. The application owner keeps a separate recovery sign-in.</p>
+      <p>Administrators and other privileged users also need an authenticator app. The Platform Owner keeps a separate recovery sign-in.</p>
       <button class="primary">Save sign-in policy</button><p role="status" id="policyInfo"></p></form></section>
         <section class="panel" aria-labelledby="entraTitle">
   <form id="entraSettingsForm">
@@ -212,7 +212,8 @@
         <div id="accessHome" hidden></div><section class="panel access-rights" aria-labelledby="accessRightsTitle">
           <div class="section-head"><div><h3 id="accessRightsTitle">Access rights</h3><p id="accessHelp">Assign organization roles and enable sign-in after checking each linked Entra identity.</p></div></div>
           <details id="roleGuide"><summary>What can each role do?</summary><dl>
-            <dt>Application Owner</dt><dd>Manage all organizations, tenant links and migration. Configured on the server.</dd>
+            <dt>Platform Owner</dt><dd>Manages platform operations and ownership recovery. Private workspaces require membership.</dd>
+            <dt>Organization Owner</dt><dd>Controls one workspace, its security policies and ownership transfers.</dd>
             <dt>Organization Administrator</dt><dd>Manage people, roles, documents, assignments and settings in this organization.</dd>
             <dt>IT Administrator</dt><dd>Manage staff and partner profiles, imports, Entra links, sign-in and invitations.</dd>
             <dt>Acknowledgment Administrator</dt><dd>Publish and archive items, assign policies, run reports and send reminders.</dd><dt>Notification Coordinator</dt><dd>Review delivery attempts and send due emails.</dd>
@@ -268,7 +269,7 @@
 <dialog id="importDialog"><form id="importForm"><div class="section-head"><h2>Import staff</h2><button type="button" data-close="importDialog">Close</button></div><p id="importOrganization"></p><label>Sign-in method for new staff<select id="importMethod"></select></label><small>Review staff details and enable access after import.</small><p>Use a CSV or the first worksheet of an Excel (.xlsx) file with <strong>Name</strong> and <strong>Email</strong> in the header row. Staff already in this organization are skipped by email. New staff receive its published documents.</p><p><a href="staff-import-template.csv" download>Download CSV template</a></p><label>Staff file<input name="staffFile" type="file" accept=".csv,.xlsx" required></label><button class="primary" type="submit">Import staff</button><p id="importStatus" role="status"></p></form></dialog>
 <dialog id="lifeDialog" aria-labelledby="lifeTitle"><form id="lifeForm">
 <h2 id="lifeTitle"></h2><p id="lifeText"></p>
-<label id="lifeOwner">New organization owner<select id="lifeNext"></select></label>
+<label id="lifeOwner">Proposed Organization Owner<select id="lifeNext"></select></label>
 <label>Type the exact organization name<input id="lifeName" required autocomplete="off"></label>
 <div id="lifeChecks" hidden>
 <label><input type="checkbox" id="lifeConfirm"> <span id="lifeNotice"></span></label>

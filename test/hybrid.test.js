@@ -244,6 +244,13 @@ test('Leaving requires an enrolled admin and removes workspace access only',asyn
  assert.equal((await leave()).status,400);
  const admin=await enrolledLogin(f,pw);
  assert.equal((await leave()).status,200);
+ assert.equal((await owner.session()).organizations.length,1);
+ assert.equal((await admin.session()).memberships.firm.organizationOwner,false);
+ const next=portal(f,admin.cookie);
+ const request=(await next.get()).security.workspaces[0].pending;
+ assert.ok(request.canRespond);
+ f.advance(61000);
+ await next.send('accept',{org:'firm',key:request.key,code:admin.fresh()});
  assert.equal((await admin.session()).memberships.firm.organizationOwner,true);
  assert.equal((await owner.session()).owner,true);
  assert.equal((await owner.session()).organizations.length,0);
@@ -330,6 +337,10 @@ test('Verified users create private firms, join by approval, share a login and r
  f.advance(61000);
  const target=workspace.staff.find(p=>p.email==='bob@example.org').id;
  await alice.send('transfer',{org,target,code:alice.fresh()});
+ assert.equal((await alice.session()).memberships[org].organizationOwner,true);
+ const pending=(await bob.get()).security.workspaces.find(w=>w.id===org).pending;
+ await alice.send('accept',{org,key:pending.key,code:alice.fresh()},400);
+ await bob.send('accept',{org,key:pending.key,code:bob.fresh()});
  assert.equal((await bob.session()).memberships[org].organizationOwner,true);
  await alice.send('leave',{org});
  assert.equal((await alice.session()).organizations.length,0);
@@ -395,4 +406,90 @@ test('Private domain discovery requires DNS and owner consent. Direct joins requ
  await admin.send('domainRule',{domain:'widget.example',kind:'public',code:root.fresh()});
  assert.equal((await mine()).status,'restricted');
  assert.equal((await staff.session()).memberships.firm.role,'staff');
+});
+
+async function otpSession(f){
+ const code=await f.code(otp,'otp');
+ const auth=await f.call('/auth/otp',{...otp,code});
+ return portal(f,auth.cookie);
+}
+async function enrolFactor(f,user,personal){
+ const {data:{secret,ticket}}=await f.call('/auth/enrol',{},user.cookie);
+ const bits=Array.from(secret,c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
+ const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));
+ const fresh=()=>authenticator(key,Math.floor(f.time()/30000));
+ const verified=await f.call('/auth/factor',{ticket,code:fresh(),personal},user.cookie);
+ assert.equal(verified.status,200);
+ return {...portal(f,verified.cookie),fresh};
+}
+test('MFA policy enforces selected roles, staff and everyone and cannot be relaxed by staff',async t=>{
+ const f=await setup(t);
+ const root=await enrolledLogin(f,{email:'owner@example.org'}),owner=portal(f,root.cookie);
+ const user=await otpSession(f);
+ const status=async()=> (await f.call('/api/session',null,user.cookie)).status;
+ assert.equal(await status(),200);
+ await user.send('policy',{org:'firm',mode:'all'},400);
+ const set=async(mode,roles=[],people=[])=>{
+  f.advance(61000);await owner.send('policy',{org:'firm',mode,roles,people,code:root.fresh()});
+ };
+ await set('selected',['partner']);assert.equal(await status(),200);
+ await set('selected',['staff']);assert.equal(await status(),428);
+ await set('selected',[],['person1']);assert.equal(await status(),428);
+ await set('privileged');assert.equal(await status(),200);
+ await set('all');assert.equal(await status(),428);
+ const verified=await enrolFactor(f,user,false);
+ assert.ok((await verified.get()).security.reasons.includes('Organization policy'));
+ await set('privileged');
+ assert.ok((await owner.get()).security.reasons.includes('Platform Owner'));
+});
+test('Personal MFA follows new sessions and opting out never cancels mandatory MFA',async t=>{
+ const f=await setup(t);
+ const initial=await otpSession(f);
+ const opted=await enrolFactor(f,initial,true);
+ assert.equal((await opted.get()).security.personal,true);
+ f.advance(61000);
+ const later=await otpSession(f);
+ assert.equal((await f.call('/api/workspaces',null,later.cookie)).status,428);
+ const wrong=await f.call('/auth/factor',{code:'wrong',personal:false},later.cookie);
+ assert.equal(wrong.status,401);
+ assert.equal((await f.call('/api/workspaces',null,later.cookie)).status,428);
+ const off=await f.call('/auth/factor',{code:opted.fresh(),personal:false},later.cookie);
+ assert.equal(off.status,200);
+ assert.equal((await opted.get()).security.personal,false);
+ f.o.staff[1].roles=['compliance'];await f.save();
+ assert.equal((await f.call('/api/session',null,later.cookie)).status,428);
+});
+test('Recovery validates evidence, requires target acceptance, logs history and gives platform no content access',async t=>{
+ const f=await setup(t);
+ f.o.staff.forEach(p=>p.roles=['admin']);await f.save();
+ const root=await enrolledLogin(f,{email:'owner@example.org'}),platform=portal(f,root.cookie);
+ const first=await enrolledLogin(f,pw),alice=portal(f,first.cookie);
+ const bob=await enrolFactor(f,await otpSession(f),false);
+ const org='firm';
+ f.advance(61000);
+ await platform.send('transfer',{org,target:'person0',code:root.fresh()});
+ const pending=async user=>(await user.get()).security.workspaces[0].pending;
+ await alice.send('accept',{org,key:(await pending(alice)).key,code:first.fresh()});
+ assert.equal((await platform.session()).organizations.length,0);
+ f.advance(61000);
+ const recover=()=>({org,target:'person1',reason:'Confirmed departure of owner',evidence:'case-123',confirmed:true,code:root.fresh()});
+ await platform.send('recovery',{...recover(),evidence:''},400);
+ await alice.send('recovery',recover(),400);
+ await platform.send('recovery',recover());
+ const request=await pending(bob);
+ assert.equal((await alice.session()).memberships.firm.organizationOwner,true);
+ await bob.send('decline',{org,key:request.key,code:bob.fresh()});
+ assert.equal((await alice.session()).memberships.firm.organizationOwner,true);
+ f.advance(61000);
+ await platform.send('recovery',recover());
+ await bob.send('accept',{org,key:request.key,code:bob.fresh()},400);
+ await bob.send('accept',{org,key:(await pending(bob)).key,code:bob.fresh()});
+ assert.equal((await bob.session()).memberships.firm.organizationOwner,true);
+ assert.equal((await f.call('/api/session',null,alice.cookie)).status,401);
+ assert.equal((await platform.session()).organizations.length,0);
+ const history=(await platform.get()).security.recoveries[0].history;
+ assert.equal(history[0].evidence,'case-123');
+ assert.equal(history[0].action,'accepted');
+ assert.equal((await bob.get()).security.workspaces[0].history[0].evidence,undefined);
+ assert.ok(f.messages.some(m=>m.to.includes(pw.email)&&m.text.includes('recovery accepted')));
 });

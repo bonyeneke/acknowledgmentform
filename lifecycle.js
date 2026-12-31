@@ -1,3 +1,4 @@
+import {govern} from './governance.js';
 import {BadRequest,localId} from './records.js';
 import {enabled,local} from './public/methods.js';
 import {assigned} from './public/roles.js';
@@ -42,23 +43,22 @@ export async function change({state,revision,identity,security,storage,input,acc
  const status=statusOf(state,o);
  const allowed={active:['suspend','archive','delete','leave'],suspended:['restore','archive','delete'],archived:['restore','delete'],pending:['restore']};
  check(allowed[status]?.includes(action),'This action is unavailable.');
- if(action==='delete'||action==='leave'){
+ if(action==='leave'){
+  check(!c.successor&&confirmation===true,'Confirm the ownership request.');
+  return govern({state,revision,identity,security,storage,access,input:{...input,action:'transfer',org:id,target:successor}});
+ }
+ if(action==='delete'){
   check(confirmation===true,'Confirm the consequences before proceeding.');
-  if(action==='leave'){
-   const person=o.staff.find(p=>p.id===successor);
-   check(!c.successor&&person&&eligible(o,person)&&successor!==access.memberships[id]?.staffId&&
-    (!identity.email||person.email?.toLowerCase()!==identity.email.toLowerCase()),'Choose another enabled administrator.');
-   check(await security.enrolled(o,person,c.links?.['u'+person.id]),'The new owner must first sign in and enrol an authenticator.');
-  }
-  check(await security.confirm(identity,code),'Enter a fresh authenticator code. Wait for the next code if already used.');
+  check(await security.confirm(identity,code),'Enter a fresh authenticator code. Wait for the next one if already used.');
  }
  if(action==='restore'){
   delete o.removed;delete c.due;c.status='active';
- }else if(action==='leave'){
-  const linked=o.staff.find(p=>p.id===access.memberships[id]?.staffId);
-  if(linked)linked.entraVerified=false;
-  c.successor=successor;
  }else{
+  if(c.transfer){
+   const t=c.transfer;
+   (c.ownershipHistory??=[]).push({type:t.type,key:t.key,action:'cancelled on '+action,actor:identity.tenantId+'/'+identity.objectId,at:now,from:t.from,to:t.to});
+   delete c.transfer;
+  }
   o.removed=now;
   c.status=({suspend:'suspended',archive:'archived',delete:'pending'})[action];
   if(action==='delete')c.due=now+grace;

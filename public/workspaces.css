@@ -22,3 +22,11 @@ button{min-height:42px}code{user-select:all;color:#11517e}
 .dnsRecord{margin:16px 0;padding:16px;background:#fff;border:1px solid #d6e5ed;border-radius:12px}
 .dnsRecord code{display:block;flex:2;min-width:min(240px,100%);white-space:normal;overflow-wrap:anywhere;font-size:.9rem;background:#f2f7fb;padding:10px;border-radius:6px}
 .reviewFlag{font-size:.9rem;color:#854508;background:#fff5de;padding:6px 10px;border-radius:6px}
+.securityForm{display:grid;grid-template-columns:1fr;align-items:start}
+.securityForm>label{max-width:440px}
+.selectionGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:16px}
+.selectionGrid fieldset{min-width:0;border:1px solid #cedfe8;border-radius:12px;max-height:270px;overflow:auto;padding:14px}
+.selectionGrid legend{font-weight:700;color:#164e75}
+.selectionGrid label{display:flex;align-items:center;gap:10px;padding:7px 0}
+.selectionGrid input{width:18px;height:18px;flex:none;accent-color:#097963}
+.securityForm button{justify-self:start}

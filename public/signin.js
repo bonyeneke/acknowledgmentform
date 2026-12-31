@@ -56,12 +56,15 @@ $('login').onsubmit=e=>{
  });
 };
 $('factor').onsubmit=e=>{
- e.preventDefault();run(async()=>{await post('factor',{ticket,code:$('totp').value});location.replace('/')});
+ e.preventDefault();run(async()=>{const personal=params.get('personal');
+  const r=await post('factor',{ticket,code:$('totp').value,...(personal==='on'||personal==='off'?{personal:personal==='on'}:{})});
+  if(r.reenrol){location.reload();return}
+  location.replace(personal?'/workspaces.html#security':'/')});
 };
 if(params.has('factor')){
   $("registration").hidden=true;
  $('primary').hidden=true;$('factor').hidden=$('exit').hidden=false;
- $('title').textContent='Verify your sign-in';$('intro').textContent='Use your authenticator app to complete sign-in.';
+ $('title').textContent=params.get('personal')==='off'?'Turn off personal MFA':params.get('personal')==='on'?'Enable personal MFA':'Verify your sign-in';$('intro').textContent='Use your authenticator app to complete sign-in.';
  await run(async()=>{
   const r=await post('enrol',{});$('result').textContent='';
   if(r.enrolled)return;

@@ -41,10 +41,15 @@ async function change(input){
  busy=true;$('message').textContent='Saving…';
  try{
   const res=await fetch('/api/workspaces',{method:'POST',headers:{'Content-Type':'application/json','X-Acknowledgment-Request':'1'},body:JSON.stringify({...input,revision:data.revision})});
+  if(res.status===428||res.status===401){location.replace('/signin.html'+(res.status===428?'?factor=1':''));return}
   const result=await res.json();
   if(!res.ok)throw Error(result.error);
   if(result.sent){$('message').textContent='Check your work email for an eight-digit membership code. It expires in 10 minutes.';return}
   await load();
+  if(result.notification){
+   $('message').textContent=result.notification==='sent'?'Ownership action recorded. Notifications accepted by the email gateway.':'Ownership action recorded. Some email notifications could not be confirmed.';
+   return;
+  }
   $('message').textContent=({domainStart:'TXT record ready. Open Company domains for the host and value.',domainVerify:'Domain verified for 90 days.',join:input.instant?'Membership activated.':'Request sent for administrator approval.'})[input.action]||'Saved successfully.';
  }catch(e){$('message').textContent=e.message}
  finally{busy=false}
@@ -56,7 +61,11 @@ function form(parent,label,input,...fields){
   const body={...input,...Object.fromEntries(new FormData(f))};
   if(body.limit)body.limit=Number(body.limit);
   if(body.days)body.days=Number(body.days);
-  if(body.action==='transfer'&&!confirm('Transfer ownership? You will remain an administrator.'))return;
+  if(body.action==='recovery'){
+   if(!confirm('I have reviewed the evidence and verified the authority to replace this owner. Request recovery?'))return;
+   body.confirmed=true;
+  }
+  if(['accept','decline','cancel','transfer'].includes(body.action)&&!confirm('Confirm this ownership action?'))return;
   if(['domainRelease','domainRemove','domainRule','domainMode'].includes(body.action)&&!confirm('Apply this domain change to '+body.domain+'?'))return;
   change(body);
  };
@@ -180,11 +189,7 @@ function personal(){
    const admin=detail(box,'Membership requests · '+w.requests.length);admin.open=!!w.requests.length;
    admin.append(el('p','Organization code'),el('code',w.id));
    for(const r of w.requests)decision(line(admin,r.name,r.email),r,w.id);
-   if(w.owner&&w.linked){
-    const transfer=detail(box,'Transfer ownership');
-    if(!w.candidates.length)transfer.append(el('p','Assign another verified administrator and ask them to enrol MFA first.'));
-    else form(transfer,'Transfer ownership',{action:'transfer',org:w.id},field('New owner','target',w.candidates.map(p=>[p.id,p.name+' · '+p.email])),field('Fresh authenticator code','code'));
-   }
+   if(data.security)box.append(link(w.owner?'Security and ownership':'Review ownership requests','#security'));
    historyList(box,w.events);
   }
   if(w.linked&&!w.owner)box.append(button('Leave organization',()=>{if(confirm('Leave '+w.name+' and lose access?'))change({action:'leave',org:w.id})}));
@@ -204,13 +209,90 @@ function personal(){
   }
  }
 }
+function securityPanel(){
+ const s=data.security;
+ content.append(el('h1','Security settings'));
+ const me=panel(content,'My sign-in security');
+ line(me,s.verified?'Authenticator verified for this session':'No authenticator check this session',
+  s.reasons.length?'Required by '+s.reasons.join(' · '):'No mandatory policy for this account.');
+ line(me,s.personal?'Personal MFA enabled':'Personal MFA optional','This preference follows your account across workspaces. Turning it off never overrides a mandatory policy.').append(
+  link(s.personal?'Turn off personal MFA':'Enable personal MFA','/signin.html?factor=1&personal='+(s.personal?'off':'on')));
+ me.append(el('small','All local passwords require an authenticator. The strictest policy across your memberships applies at sign-in.'));
+ for(const w of s.workspaces){
+  const box=panel(content,w.name);
+  line(box,'Organization Owner',w.current);
+  if(w.canManage)policyPanel(box,w);
+  ownership(box,w,false);
+ }
+ if(data.platform){
+  const recovery=panel(content,'Platform Owner · Organization recovery');
+  recovery.append(el('p','For a documented loss of access. The replacement must be an existing enabled administrator with an authenticator. No workspace access is granted to the platform operator.'));
+  if(!s.recoveries.length)recovery.append(el('small','No independently owned organizations are available for recovery.'));
+  for(const w of s.recoveries){
+   const d=detail(recovery,w.name+' · '+w.current);
+   ownership(d,w,true);
+  }
+ }
+}
+function policyPanel(box,w){
+ const p=w.policy;
+ const d=detail(box,'MFA policy · '+({privileged:'Privileged users',all:'Everyone',selected:'Selected roles and people'})[p.mode]);
+ d.append(el('p','Owners, administrators, everyone with elevated permissions and delegated auditors always require MFA. Local passwords also require MFA. Add requirements for other sign-in methods below.'));
+ const f=el('form','','securityForm');
+ const mode=field('Require MFA for','mode',[['privileged','Mandatory accounts only'],['all','Everyone'],['selected','Mandatory accounts plus selected roles or people']],p.mode);
+ const selected=el('div','','selectionGrid');
+ for(const [title,key,options] of [['Roles','roles',Object.entries(w.roles)],['Staff','people',w.people.map(x=>[x.id,x.name+' · '+(x.email||x.id)])]]){
+  const block=el('fieldset');block.append(el('legend',title));
+  for(const [value,label] of options){
+   const item=el('label'),check=el('input');check.type='checkbox';check.value=value;check.name=key;check.checked=p[key].includes(value);
+   item.append(check,el('span',label));block.append(item);
+  }
+  selected.append(block);
+ }
+ const select=mode.lastElementChild;
+ select.onchange=()=>{selected.hidden=select.value!=='selected'};select.onchange();
+ f.append(mode,selected,field('Fresh authenticator code','code'),el('button','Save MFA policy','primary'));
+ f.onsubmit=e=>{
+  e.preventDefault();const fields=new FormData(f);
+  change({action:'policy',org:w.id,mode:select.value,roles:fields.getAll('roles'),people:fields.getAll('people'),code:fields.get('code')});
+ };
+ d.append(f);
+}
+function ownership(box,w,recovery){
+ const pending=w.pending;
+ if(pending){
+  const section=panel(box,pending.type==='recovery'?'Ownership recovery pending':'Transfer awaiting acceptance');
+  section.append(el('p','Proposed owner · '+pending.to+' · Expires '+new Date(pending.expires).toLocaleString()));
+  if(pending.canRespond&&!recovery){
+   section.append(el('p',pending.type==='recovery'?'Accepting makes you Organization Owner and disables the previous owner’s workspace access.':'Accepting makes you Organization Owner. The former owner remains an administrator unless transferring and leaving.'));
+   for(const action of ['accept','decline'])form(section,action==='accept'?'Accept ownership':'Decline request',{action,org:w.id,key:pending.key},field('Fresh authenticator code','code'));
+  }
+  if(pending.canCancel)form(section,'Cancel request',{action:'cancel',org:w.id,key:pending.key},field('Fresh authenticator code','code'));
+ }else if(recovery||w.canManage){
+  const section=detail(box,recovery?'Start ownership recovery':'Transfer ownership');
+  section.append(el('p',recovery?'Verify the firm’s authority first. Record a case reference, never confidential documents. On acceptance the former owner loses workspace access.':'The selected administrator has seven days to accept. Until then, you keep ownership.'));
+  if(!w.candidates.length)section.append(el('small','An eligible second administrator is required.'));
+  else{
+   const target=field('Proposed Organization Owner','target',[['','Select an administrator'],...w.candidates.map(x=>[x.id,x.label])]);
+   form(section,recovery?'Request recovery':'Request transfer',{action:recovery?'recovery':'transfer',org:w.id},target,
+    ...(recovery?[field('Reason (10–500 characters)','reason'),field('Evidence or case reference','evidence')]:[]),field('Fresh authenticator code','code'));
+  }
+ }
+ const d=detail(box,'Ownership history · '+w.history.length);
+ if(!w.history.length)d.append(el('small','No ownership requests recorded yet.'));
+ for(const h of w.history){
+  line(d,h.from+' → '+h.to,[h.type,h.action,new Date(h.at).toLocaleString(),h.actor,h.reason,h.evidence].filter(Boolean).join(' · '));
+ }
+}
+
 function render(){
  content.replaceChildren();$('tabs').replaceChildren();
- const platform=data.platform&&location.hash!=='#personal';
- for(const [text,url,selected] of [['My workspaces','#personal',!platform],...(data.platform?[['Platform Admin','#platform',platform]]:[])]){
+ const security=data.security&&location.hash==='#security';
+ const platform=data.platform&&location.hash!=='#personal'&&!security;
+ for(const [text,url,selected] of [['My workspaces','#personal',!platform&&!security],...(data.security?[['Security settings','#security',security]]:[]),...(data.platform?[['Platform Admin','#platform',platform]]:[])]){
   const a=link(text,url);if(selected)a.setAttribute('aria-current','page');$('tabs').append(a);
  }
- if(platform)consoleView();else personal();
+ if(security)securityPanel();else if(platform)consoleView();else personal();
 }
 window.onhashchange=()=>{if(data)render()};
 load().catch(e=>{$('message').textContent=e.message;content.append(link('Sign in','/signin.html'))});
