@@ -191,7 +191,15 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   const book=await (await request('owner','/organizations/one/activation')).json();
   assert.ok(book.rows.invite.queued);
   assert.ok(!book.rows.draft.queued);
-  const enable={revision:current.revision,enabled:true,invite:true};
+  const quiet=await session('owner');
+  quiet.organizations.find(o=>o.id==='one').staff.push({id:'quiet',name:'Quiet',email:'quiet@example.org',signIn:'otp'});
+  const response=await request('owner','/admin/organizations','PUT',{...quiet,invite:{org:'one',id:'quiet',sendEmail:false}});
+  assert.equal(response.status,200);
+  const after=await session('owner');
+  assert.equal(after.organizations.find(o=>o.id==='one').staff.find(p=>p.id==='quiet').entraVerified,true);
+  const quietBook=await (await request('owner','/organizations/one/activation')).json();
+  assert.ok(!quietBook.rows.quiet.queued);
+  const enable={revision:after.revision,enabled:true,invite:true};
   const path='/organizations/one/staff-access/draft';
   assert.equal((await request('viewer',path,'PUT',enable)).status,403);
   const result=await (await request('owner',path,'PUT',enable)).json();

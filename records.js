@@ -234,9 +234,10 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
     }
     for (const person of incoming.staff) {
       const old = oldStaff.get(person.id);
+      const initialInvite=old?.initialInvite;
       delete person.initialInvite;
-      if(old?.initialInvite!==undefined && old.email===person.email && method(old)===method(person) &&
-         (local(person)||sameIdentity(old.entra,person.entra)))person.initialInvite=old.initialInvite;
+      if(initialInvite!==undefined && old.email===person.email && method(old)===method(person) &&
+         (local(person)||sameIdentity(old.entra,person.entra)))person.initialInvite=initialInvite;
       if(local(person)){
         const unchanged=old?.localId&&old.email===person.email&&method(old)===method(person);
         person.localId=unchanged?old.localId:randomUUID();

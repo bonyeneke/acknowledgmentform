@@ -122,7 +122,6 @@ function node(tag, value, className) {
 function save(message, invite) {
   const changes = structuredClone(organizations.filter(item => item.id===data.id&&(!session.owner||membership().role==='admin'||grants().includes('publish')||grants().includes('directory'))||session.owner&&(!session.memberships[item.id]||session.memberships[item.id].role==='owner')));
   $('notice').textContent = 'Saving…';
-  render();
   saveQueue = saveQueue.then(async () => {
     if (saveFailed) return;
     try {
@@ -141,6 +140,7 @@ function save(message, invite) {
       $('notice').textContent = 'Changes were not saved. ' + error.message + ' Reload before making more changes.';
     }
   });
+  render();
 }
 
 $('switchView').onclick = () => view(document.body.classList.contains('admin-mode'));
@@ -160,7 +160,7 @@ function view(personalView = false) {
   render();
 }
 
-import {defaults,stage,next,accepted,queue,recordLogin} from './activation.js';
+import {rosterAction,defaults,stage,next,accepted,queue,recordLogin} from './activation.js';
 let ivGeneration=0,ivState,ivOrg,ivSelection=new Set();
 const demoMode=false;
 const ivDate=value=>value?timestamp(value):'—';
@@ -210,8 +210,10 @@ async function loadActivation(reset=false,focus){
  const org=data,gen=++ivGeneration;
  const panel=!$('invites').hidden&&grants().includes('directory');
  const centre=!$('centre').hidden&&grants().includes('reports');
- if(!org.id||!panel&&!centre)return;
+ const roster=!$('staffRoster').hidden&&grants().includes('directory');
+ if(!org.id||!panel&&!centre&&!roster)return;
  if(reset||ivOrg!==org){
+  ivState=null;
   ivSelection.clear();$('ivRows').replaceChildren();$('ivStats').replaceChildren();$('ivSummary').replaceChildren();
   $('ivGroup').selectedIndex=0;$('ivMessage').textContent='';
   $('ivDept').replaceChildren(new Option('All departments',''),...departments().map(x=>new Option(x,x)));
@@ -221,6 +223,7 @@ async function loadActivation(reset=false,focus){
   const book=await activationRequest(org);
   if(gen!==ivGeneration||org!==data)return;
   ivState=book;
+  if(roster)renderRoster();
   if(centre)activationSummary(org,book);
   if(!panel)return;
   const s=book.settings;
@@ -235,7 +238,7 @@ async function loadActivation(reset=false,focus){
     const r=book.rows[focus];
     $('ivMessage').textContent=(org.staff.find(p=>p.id===focus)?.name||'Staff member')+' · '+(r?.first?'Already activated':r?.queued?'Invitation already queued':'Check work email and sign-in access');
   }
- }catch(e){$('ivMessage').textContent=e.message;$('ivSummary').textContent=e.message}
+ }catch(e){if(roster)$('notice').textContent='Could not refresh invitation status. '+e.message;$('ivMessage').textContent=e.message;$('ivSummary').textContent=e.message}
 }
 function displayInvites(){
  if(!ivState||data!==ivOrg)return;
@@ -907,22 +910,25 @@ function renderRoster() {
     if(blocked)actions.append(node('small',blocked));
     else {
       const org=data;
-      const invite=node('button',person.entraVerified?'Send invitation':'Enable and invite');
+      const rowState=org===ivOrg?ivState?.rows[person.id]:null;
+      const label=rosterAction(person.entraVerified,rowState);
+      const invite=node('button',label);
+      invite.disabled=label==='Active ✓'||label==='Queued';
       invite.onclick=async()=>{
         await saveQueue;
         if(saveFailed||org!==data)return;
         if(person.entraVerified)return showAdminSection('invites',person.id);
         const account=localAccount(person)?'':'\nTenant: '+person.entra.tenantId+'\nObject: '+person.entra.objectId;
-        if(!confirm('Enable '+loginNames[loginMethod(person)]+' for '+person.name+' and send an invitation to '+person.email+'?'+account+'\nConfirm you have verified this account.'))return;
+        if(!confirm('Enable '+loginNames[loginMethod(person)]+' for '+person.name+' ('+person.email+') without sending an invitation'+'?'+account+'\nConfirm you have verified this account.'))return;
         invite.disabled=true;
         try{
           const result=await (await api('/organizations/'+org.id+'/staff-access/'+person.id,{
-            method:'PUT',body:JSON.stringify({revision:session.revision,enabled:true,invite:true})
+            method:'PUT',body:JSON.stringify({revision:session.revision,enabled:true,invite:false})
           })).json();
           session.revision=result.revision;
           person.entraVerified=result.verified;
           render();
-          $('notice').textContent='Sign-in enabled for '+person.name+'. '+result.invitation+'.';
+          $('notice').textContent='Sign-in enabled for '+person.name+'. You can now send an invitation.';
         }catch(err){invite.disabled=false;$('notice').textContent=err.message}
       };
       actions.append(invite);
@@ -1042,7 +1048,7 @@ function renderAccessRights() {
         control.disabled = true;
         try {
           const result = await (await api('/organizations/' + organizationId + '/staff-access/' + person.id, {
-            method: 'PUT', body: JSON.stringify({enabled, revision: session.revision})
+            method: 'PUT', body: JSON.stringify({enabled, invite:false, revision: session.revision})
           })).json();
           person.entraVerified = result.verified;
           session.revision = result.revision;
@@ -1088,6 +1094,7 @@ $('notificationSettingsForm').onsubmit = (event) => {
   save(message);
 };
 
+$('refreshRoster').onclick=()=>loadActivation();
 $('addStaff').onclick=()=>openStaffEditor({id:crypto.randomUUID(),name:''});
 function openStaffEditor(person) {
   configureStaff(person);
@@ -1131,12 +1138,13 @@ $('editStaffForm').onsubmit = (event) => {
   if(objectId && (!organization.entraSettings?.tenantId || !isDirectoryId(objectId) || organization.staff.some(p=>p!==person && p.entra?.objectId?.toLowerCase()===objectId))){
     $('editStaffError').textContent='Use a unique object ID from the configured tenant.';return;
   }
-  const invite=event.submitter===$('staffInvite')&&!organization.staff.includes(person);
-  if(invite){
-    if(chosen==='entra'&&!objectId){
+  const creating=!organization.staff.includes(person);
+  const invite=creating&&event.submitter===$('staffInvite');
+  if(creating&&chosen==='entra'){
+    if(invite&&!objectId){
       $('editStaffError').textContent='Enter the verified Microsoft Entra object ID or save without invitation.';return;
     }
-    if(!confirm('Enable '+loginNames[chosen]+' and invite '+email+'?'+(objectId?'\nVerify tenant '+organization.entraSettings.tenantId+' and object '+objectId:'')+'\nConfirm you have verified this account.'))return;
+    if(objectId&&!confirm('Confirm the Microsoft account for '+email+'\nTenant: '+organization.entraSettings.tenantId+'\nObject: '+objectId))return;
   }
   if((person.entra?.objectId?.toLowerCase()||'')!==objectId){
     person.entraVerified=false;
@@ -1155,9 +1163,9 @@ $('editStaffForm').onsubmit = (event) => {
   }
   activeDocuments(organization).filter(d=>d.department&&matches(person,d)).forEach(d=>assign(person,d,organization));
   $('editStaffDialog').close();
-  if(invite){
+  if(creating&&(chosen!=='entra'||objectId)){
     person.entraVerified=true;
-    save('Saved '+name+'. Invitation scheduled. Check Invitations for delivery status.',{org:organization.id,id:person.id});
+    save('Saved '+name+'. '+(invite?'Invitation scheduled. Check Invitations for delivery status.':'Sign-in enabled. No invitation sent.'),{org:organization.id,id:person.id,sendEmail:invite});
   }else save('Saved staff details for ' + name + '.');
 };
 

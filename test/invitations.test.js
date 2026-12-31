@@ -81,3 +81,12 @@ test('New organisation defaults, opt-out, explicit invitation and restart',async
  assert.deepEqual(f.messages.at(-1).to,['x@example.org']);
  assert.equal((await f.manage()).settings.auto,false);
 });
+test('Roster distinguishes uninvited, queued, sent, retry, active and disabled',async()=>{
+ const {rosterAction}=await import('../public/activation.js');
+ assert.equal(rosterAction(true,{}),'Send invitation');
+ assert.equal(rosterAction(true,{queued:1}),'Queued');
+ assert.equal(rosterAction(true,{sent:1}),'Resend invitation');
+ assert.equal(rosterAction(true,{failed:true}),'Retry invitation');
+ assert.equal(rosterAction(true,{first:1}),'Active ✓');
+ assert.equal(rosterAction(false,{first:1}),'Enable account');
+});

@@ -176,7 +176,8 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         protect(state,input.organizations,access);
         const organizations = mergeAdminChanges(state.organizations, input.organizations, access, ownerIdentity);
         if(input.invite){
-          const {org,id}=input.invite;
+          const {org,id,sendEmail=true}=input.invite;
+          if(typeof sendEmail!=='boolean')throw new BadRequest('Choose whether to send an invitation.');
           const before=state.organizations.find(o=>o.id===org);
           const o=organizations.find(x=>x.id===org);
           const p=o?.staff.find(x=>x.id===id);
@@ -185,9 +186,9 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
              (!['admin','owner'].includes(grant.role)&&!ordinary(p))||control(state,org).departed?.['u'+id])
             throw new BadRequest('Only new staff can be invited when saving.');
           p.entraVerified=true;
-          if(!mail?.activation||!enabled(p,o)||!/^([^\s@,;<>]+)@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(p.email||''))
+          if((sendEmail&&!mail?.activation)||!enabled(p,o)||!/^([^\s@,;<>]+)@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(p.email||''))
             throw new BadRequest('Check email service, work address and sign-in settings before inviting.');
-          p.initialInvite=true;
+          p.initialInvite=sendEmail;
         }
         protectOwners(state,organizations);
         checkNames(state,organizations);
@@ -280,6 +281,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         }
         log(state,organization,identity,'Sign-in access',JSON.stringify([id,staff.entraVerified,data.enabled]));
         if(local(staff)&&!data.enabled)await security?.revoke(organization,staff);
+        if(data.enabled&&!staff.entraVerified&&data.invite===false)staff.initialInvite=false;
         staff.entraVerified = data.enabled;
         const saved={revision:await storage.write(stateKey,encode(state),revision),verified:staff.entraVerified};
         if(data.invite===true){
