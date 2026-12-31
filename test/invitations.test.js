@@ -88,5 +88,6 @@ test('Roster distinguishes uninvited, queued, sent, retry, active and disabled',
  assert.equal(rosterAction(true,{sent:1}),'Resend invitation');
  assert.equal(rosterAction(true,{failed:true}),'Retry invitation');
  assert.equal(rosterAction(true,{first:1}),'Active ✓');
+ assert.equal(rosterAction(false,{pendingInvitation:true}),'Send invitation');
  assert.equal(rosterAction(false,{first:1}),'Enable account');
 });

@@ -99,6 +99,18 @@ function decodeBackup(backup) {
   return organizations;
 }
 
+// Older roster entries and deliberately disabled accounts share the same sign-in flag.
+function pendingLocalStaff(state,org){
+ const pending=new Set();
+ for(const event of state.audit?.['o'+org.id]||[]){
+  if(!['Staff created','Staff updated','Sign-in access'].includes(event.action))continue;
+  const [id,delta]=JSON.parse(event.change);
+  if(event.action==='Staff created'&&!delta.entraVerified?.[1])pending.add(id);
+  else if(event.action==='Sign-in access'||delta.entraVerified||delta.email||delta.signIn||delta.entra)pending.delete(id);
+ }
+ return pending;
+}
+
 export function createApplication({storage, mail, identify, authRoute, ownerIdentity, security, domainLookup, migrateLimit = 128 * megabyte}) {
   const activation=mail?.activation||invitations({storage});
   return async (request, response) => {
@@ -229,7 +241,17 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         const grant=org&&access.memberships[org.id];
         if(!grant||!(grant.grants.includes('directory')||method==='GET'&&grant.grants.includes('reports')))return send(response,403,{error:'Insufficient permissions.'});
         const input=method==='POST'?await jsonBody(request):null;
-        return send(response,200,await activation.manage(org,grant,input,ownerIdentity));
+        const book=await activation.manage(org,grant,input,ownerIdentity);
+        if(method==='GET'&&grant.grants.includes('directory')){
+          const pending=pendingLocalStaff(state,org);
+          for(const p of org.staff){
+            const row=book.rows[p.id];
+            if(row&&pending.has(p.id)&&local(p)&&!p.entraVerified&&!row.first&&!row.sent&&
+               !control(state,org.id).departed?.['u'+p.id]&&enabled({...p,entraVerified:true},org))
+              row.pendingInvitation=true;
+          }
+        }
+        return send(response,200,book);
       }
       const inbox = pathname.match(/^\/api\/organizations\/([a-z0-9-]+)\/notifications$/i);
       if (inbox && ['GET','POST'].includes(method)) {

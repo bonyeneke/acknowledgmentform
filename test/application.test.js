@@ -191,6 +191,7 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   const book=await (await request('owner','/organizations/one/activation')).json();
   assert.ok(book.rows.invite.queued);
   assert.ok(!book.rows.draft.queued);
+  assert.equal(book.rows.draft.pendingInvitation,true);
   const quiet=await session('owner');
   quiet.organizations.find(o=>o.id==='one').staff.push({id:'quiet',name:'Quiet',email:'quiet@example.org',signIn:'otp'});
   const response=await request('owner','/admin/organizations','PUT',{...quiet,invite:{org:'one',id:'quiet',sendEmail:false}});
@@ -207,4 +208,8 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   assert.equal(result.verified,true);
   assert.equal((await request('owner',path,'PUT',enable)).status,409);
   assert.ok((await (await request('owner','/organizations/one/activation')).json()).rows.draft.queued);
+  assert.equal((await request('owner',path,'PUT',{enabled:false,revision:result.revision})).status,200);
+  const disabled=await (await request('owner','/organizations/one/activation')).json();
+  assert.ok(!disabled.rows.draft.pendingInvitation);
+  assert.ok(!disabled.rows.draft.queued);
 });

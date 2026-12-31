@@ -919,16 +919,20 @@ function renderRoster() {
         if(saveFailed||org!==data)return;
         if(person.entraVerified)return showAdminSection('invites',person.id);
         const account=localAccount(person)?'':'\nTenant: '+person.entra.tenantId+'\nObject: '+person.entra.objectId;
-        if(!confirm('Enable '+loginNames[loginMethod(person)]+' for '+person.name+' ('+person.email+') without sending an invitation'+'?'+account+'\nConfirm you have verified this account.'))return;
+        const sendInvite=rowState?.pendingInvitation===true;
+        const prompt=sendInvite
+          ?'Send invitation to '+person.name+' ('+person.email+')?\nThey will be able to sign in using '+loginNames[loginMethod(person)]+'.'
+          :'Enable '+loginNames[loginMethod(person)]+' for '+person.name+' ('+person.email+') without sending an invitation?'+account+'\nConfirm you have verified this account.';
+        if(!confirm(prompt))return;
         invite.disabled=true;
         try{
           const result=await (await api('/organizations/'+org.id+'/staff-access/'+person.id,{
-            method:'PUT',body:JSON.stringify({revision:session.revision,enabled:true,invite:false})
+            method:'PUT',body:JSON.stringify({revision:session.revision,enabled:true,invite:sendInvite})
           })).json();
           session.revision=result.revision;
           person.entraVerified=result.verified;
           render();
-          $('notice').textContent='Sign-in enabled for '+person.name+'. You can now send an invitation.';
+          $('notice').textContent=sendInvite?person.name+' · '+result.invitation:'Sign-in enabled for '+person.name+'. You can now send an invitation.';
         }catch(err){invite.disabled=false;$('notice').textContent=err.message}
       };
       actions.append(invite);
