@@ -121,6 +121,7 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
       if (method === 'GET' && (pathname === '/' || ['/signin.html','/register.html','/workspaces.html'].includes(pathname) || publicAsset.test(pathname))) {
         const file = pathname === '/' ? 'index.html' : pathname.slice(1);
         return send(response, 200, await readFile(resolve(publicRoot, file)), {
+          ...(['index.html','workspaces.html'].includes(file)?{'Referrer-Policy':'same-origin'}:{}),
           'Content-Type': contentTypes[extname(file)] || 'text/plain; charset=utf-8',
           'Content-Security-Policy': "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; worker-src 'self' blob:; font-src 'self' blob: data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'"
         });
@@ -271,10 +272,25 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         if (data.enabled && !local(staff) && (!staff.entra || staff.entra.tenantId.toLowerCase() !== organization.entraSettings?.tenantId?.toLowerCase())) {
           throw new BadRequest('Link the staff member to an account in this organization’s Entra tenant first.');
         }
+        if(data.invite===true){
+          if(!data.enabled||staff.entraVerified||!mail?.activation||!enabled({...staff,entraVerified:true},organization)||
+             !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(staff.email||''))
+            throw new BadRequest('Check staff status, email and sign-in settings before inviting.');
+          log(state,organization,identity,'Staff invitation requested',JSON.stringify([id]));
+        }
         log(state,organization,identity,'Sign-in access',JSON.stringify([id,staff.entraVerified,data.enabled]));
         if(local(staff)&&!data.enabled)await security?.revoke(organization,staff);
         staff.entraVerified = data.enabled;
-        return send(response, 200, {revision: await storage.write(stateKey, encode(state), revision), verified: staff.entraVerified});
+        const saved={revision:await storage.write(stateKey,encode(state),revision),verified:staff.entraVerified};
+        if(data.invite===true){
+          try{
+            const result=await activation.manage(organization,grant,{ids:[id]},ownerIdentity);
+            const row=result.rows[id];
+            saved.invitation=row?.first?'Already activated':row?.queued?'Invitation queued':'Check Invitations for status';
+            void mail.tick?.();
+          }catch{saved.invitation='Could not confirm queueing. Check Invitations before retrying'}
+        }
+        return send(response,200,saved);
       }
       if (type === 'files') {
         if (method === 'PUT' && grant.grants.includes('publish') && !organization.removed) {

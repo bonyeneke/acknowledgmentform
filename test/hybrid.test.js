@@ -25,7 +25,7 @@ async function setup(t,domainLookup){
  const call=async(path,body,cookie='',site=origin,method=body?'POST':'GET')=>{
   const r=await fetch(url+path,{method,redirect:'manual',headers:{origin:site,cookie,'X-Acknowledgment-Request':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   const data=r.headers.get('content-type')?.includes('json')?await r.json():await r.text();
-  return {status:r.status,data,cookie:r.headers.get('set-cookie')?.split(';')[0],location:r.headers.get('location')};
+  return {referrer:r.headers.get('referrer-policy'),status:r.status,data,cookie:r.headers.get('set-cookie')?.split(';')[0],location:r.headers.get('location')};
  };
  const code=async(person,purpose)=>{
   assert.equal((await call('/auth/code',{...person,purpose})).status,200);
@@ -115,7 +115,16 @@ test('Sign-in page loads, organisation policy blocks local accounts and logout i
  f.o.signInMethods=['entra'];await f.save();
  assert.equal((await f.call('/api/session',null,r.cookie)).status,401);
  f.o.signInMethods=['otp'];await f.save();
- assert.equal((await f.call('/auth/logout',{},r.cookie)).status,303);
+ for(const path of ['/','/workspaces.html'])assert.equal((await f.call(path)).referrer,'same-origin');
+ for(const site of ['null','https://other.example']){
+  const rejected=await f.call('/auth/logout',{},r.cookie,site);
+  assert.equal(rejected.status,403);
+  assert.match(rejected.data,/Sign out could not be completed/);
+ }
+ assert.equal((await f.call('/api/session',null,r.cookie)).status,200);
+ const logout=await f.call('/auth/logout',{},r.cookie);
+ assert.equal(logout.status,303);
+ assert.equal(logout.location,'/signin.html');
  assert.equal((await f.call('/api/session',null,r.cookie)).status,401);
 });
 test('Email-first discovery routes active accounts without disclosing firm names',async t=>{

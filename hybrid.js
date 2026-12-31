@@ -126,12 +126,16 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
  let busy=0;
  async function route(req,res,url,body,send){
   const action=url.pathname.slice('/auth/'.length);
-  if(action==='logout'&&req.method==='POST'&&req.headers.origin===origin){
+  if(action==='logout'){
+   if(req.method!=='POST'||req.headers.origin!==origin){
+    res.writeHead(403,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"});
+    return res.end('<h1>Sign out could not be completed</h1><p>Your session may still be active. <a href="/">Reopen the app</a> and try again. If this continues, check the configured app address.</p>');
+   }
    const id=raw(req);
    if(id?.local){
     const k=path(id),{rec,rev}=await load(k);rec.revoked=clock();await put(k,rec,rev);
    }
-   return redirect(res,'/',[setCookie(sessionCookie,'',0),setCookie('__Host-ack-login','',0)]);
+   return redirect(res,'/signin.html',[setCookie(sessionCookie,'',0),setCookie('__Host-ack-login','',0)]);
   }
   if(!['discover','code','password','reset','otp','factor','enrol'].includes(action)){
    if(entra)return entra.route(req,res,url);

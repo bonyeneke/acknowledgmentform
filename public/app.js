@@ -231,6 +231,10 @@ async function loadActivation(reset=false,focus){
   if(focus)ivSelection.add(focus);
   displayInvites();
   if(focus&&$('ivPreview').disabled===false)$('ivPreview').click();
+  else if(focus){
+    const r=book.rows[focus];
+    $('ivMessage').textContent=(org.staff.find(p=>p.id===focus)?.name||'Staff member')+' · '+(r?.first?'Already activated':r?.queued?'Invitation already queued':'Check work email and sign-in access');
+  }
  }catch(e){$('ivMessage').textContent=e.message;$('ivSummary').textContent=e.message}
 }
 function displayInvites(){
@@ -896,9 +900,31 @@ function renderRoster() {
     edit.setAttribute('aria-label', 'Edit staff member ' + person.name);
     edit.onclick = () => openStaffEditor(person);
     actions.append(edit);
-    if(person.email && person.entraVerified&&loginPolicy(data).includes(loginMethod(person))) {
-      const invite=node('button','Invite / status');
-      invite.onclick=()=>showAdminSection('invites',person.id);
+    const blocked=person.disabled||person.active===false?'Inactive staff member':
+      !person.email?'Add work email to invite':
+      !loginPolicy(data).includes(loginMethod(person))?'Choose an allowed sign-in method':
+      !localAccount(person)&&!person.entra?.objectId?'Link Microsoft Entra account to invite':'';
+    if(blocked)actions.append(node('small',blocked));
+    else {
+      const org=data;
+      const invite=node('button',person.entraVerified?'Send invitation':'Enable and invite');
+      invite.onclick=async()=>{
+        await saveQueue;
+        if(saveFailed||org!==data)return;
+        if(person.entraVerified)return showAdminSection('invites',person.id);
+        const account=localAccount(person)?'':'\nTenant: '+person.entra.tenantId+'\nObject: '+person.entra.objectId;
+        if(!confirm('Enable '+loginNames[loginMethod(person)]+' for '+person.name+' and send an invitation to '+person.email+'?'+account+'\nConfirm you have verified this account.'))return;
+        invite.disabled=true;
+        try{
+          const result=await (await api('/organizations/'+org.id+'/staff-access/'+person.id,{
+            method:'PUT',body:JSON.stringify({revision:session.revision,enabled:true,invite:true})
+          })).json();
+          session.revision=result.revision;
+          person.entraVerified=result.verified;
+          render();
+          $('notice').textContent='Sign-in enabled for '+person.name+'. '+result.invitation+'.';
+        }catch(err){invite.disabled=false;$('notice').textContent=err.message}
+      };
       actions.append(invite);
     }
     const name = node('td', person.name);

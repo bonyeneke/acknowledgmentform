@@ -191,4 +191,12 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   const book=await (await request('owner','/organizations/one/activation')).json();
   assert.ok(book.rows.invite.queued);
   assert.ok(!book.rows.draft.queued);
+  const enable={revision:current.revision,enabled:true,invite:true};
+  const path='/organizations/one/staff-access/draft';
+  assert.equal((await request('viewer',path,'PUT',enable)).status,403);
+  const result=await (await request('owner',path,'PUT',enable)).json();
+  assert.equal(result.invitation,'Invitation queued');
+  assert.equal(result.verified,true);
+  assert.equal((await request('owner',path,'PUT',enable)).status,409);
+  assert.ok((await (await request('owner','/organizations/one/activation')).json()).rows.draft.queued);
 });
