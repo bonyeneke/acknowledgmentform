@@ -42,7 +42,7 @@ test('Local password setup, reset, old sessions, external origin and reauthentic
  assert.equal((await call('/auth/reset',{...pw,password,code:token})).status,401);
  const login=await call('/auth/password',{...pw,password,verify:true});
  assert.equal(login.status,200);
- assert.equal((await call('/api/session',null,login.cookie)).status,428);
+ assert.equal((await call('/api/session',null,login.cookie)).status,200);
  const {data:{secret,ticket}}=await call('/auth/enrol',{},login.cookie);
  const bits=Array.from(secret,c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
  const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));
@@ -192,7 +192,7 @@ test('New passwords require 8 characters, a letter and a number',async t=>{
  assert.equal((await reset(password)).status,200);
  const login=await f.call('/auth/password',{...pw,password});
  assert.equal(login.status,200);
- assert.equal((await f.call('/api/session',null,login.cookie)).status,428);
+ assert.equal((await f.call('/api/session',null,login.cookie)).status,200);
  assert.equal((await f.call('/auth/factor',{code:'invalid'},login.cookie)).status,401);
 });
 
@@ -280,14 +280,15 @@ test('Legacy removals are archived indefinitely without scheduling a purge',asyn
  assert.equal((await owner.session()).organizations[0].staff.length,2);
 });
 
-async function registered(f,email){
+async function registered(f,email,enrol=true){
  const person={email,org:'@signup'};
  const code=await f.code(person,'reset');
  const response=await f.call('/auth/reset',{...person,name:'Example User',password,code});
  assert.equal(response.status,200,JSON.stringify(response.data));
  const login=await f.call('/auth/password',{email,password});
  assert.equal(login.status,200);
- assert.equal((await f.call('/api/workspaces',null,login.cookie)).status,428);
+ assert.equal((await f.call('/api/workspaces',null,login.cookie)).status,200);
+ if(!enrol)return portal(f,login.cookie);
  const {data:{secret,ticket}}=await f.call('/auth/enrol',{},login.cookie);
  const bits=Array.from(secret,c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
  const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));
@@ -501,4 +502,39 @@ test('Recovery validates evidence, requires target acceptance, logs history and 
  assert.equal(history[0].action,'accepted');
  assert.equal((await bob.get()).security.workspaces[0].history[0].evidence,undefined);
  assert.ok(f.messages.some(m=>m.to.includes(pw.email)&&m.text.includes('recovery accepted')));
+});
+test('Eight-character password follows role, membership and personal MFA policy across sessions',async t=>{
+ const f=await setup(t);
+ const root=await enrolledLogin(f,{email:'owner@example.org'}),owner=portal(f,root.cookie);
+ const credentials={...pw,password:'abcdefg1'};
+ assert.equal((await f.call('/auth/reset',{...credentials,code:await f.code(pw,'reset')})).status,200);
+ const login=async()=>portal(f,(await f.call('/auth/password',credentials)).cookie);
+ const status=async user=>(await f.call('/api/session',null,user.cookie)).status;
+ const set=async(mode,roles=[],people=[])=>{
+  f.advance(61000);await owner.send('policy',{org:'firm',mode,roles,people,code:root.fresh()});
+ };
+ const user=await login();
+ assert.equal(await status(user),200);
+ await set('all');assert.equal(await status(user),428);
+ await enrolFactor(f,user,false);
+ await set('privileged');
+ const existing=await login();
+ assert.equal(await status(existing),200);
+ await set('selected',['partner']);assert.equal(await status(existing),200);
+ await set('selected',['staff']);assert.equal(await status(existing),428);
+ await set('selected',[],['person0']);assert.equal(await status(existing),428);
+ await set('privileged');assert.equal(await status(existing),200);
+ f.o.staff[0].roles=['admin'];await f.save();
+ assert.equal(await status(existing),428);
+});
+test('Registration and membership requests work before MFA, newly approved ownership requires it',async t=>{
+ const f=await setup(t);
+ const root=await enrolledLogin(f,{email:'owner@example.org'}),owner=portal(f,root.cookie);
+ const user=await registered(f,'tester@example.org',false);
+ await user.send('join',{org:'firm'});
+ assert.equal((await user.get()).workspaces.length,0);
+ await user.send('create',{label:'New workspace'});
+ const key=(await owner.get()).console.queue[0].key;
+ await owner.send('approve',{key});
+ assert.equal((await f.call('/api/workspaces',null,user.cookie)).status,428);
 });

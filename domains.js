@@ -33,7 +33,7 @@ export function findVerified(state,d,now=Date.now()){
  }
 }
 export function suggestion(state,id,access){
- if(!id.mfa||!id.email||!(id.independent||id.bootstrap))return;
+ if(!id.email||!(id.independent||id.bootstrap))return;
  const match=findVerified(state,mailbox(id.email));if(!match)return;
  const {org,claim}=match;
  if(org.removed||access.memberships[org.id]||!org.signInMethods?.includes('password')||

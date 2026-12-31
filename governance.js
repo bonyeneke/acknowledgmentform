@@ -16,7 +16,6 @@ const selected=(o,g,p)=>p.people.includes(g.staffId)||p.roles.some(role=>
 export function requirements(state,access,id){
  const reasons=new Set();
  if(access.owner)reasons.add('Platform Owner');
- if(id.provider==='password')reasons.add('Local password');
  for(const o of state.organizations){
   const g=access.memberships[o.id];if(!g)continue;
   if(owner(g)||g.grants.length||delegated(state,o,g))reasons.add('Privileged access');

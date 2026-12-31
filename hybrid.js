@@ -248,7 +248,7 @@ export function hybrid({env,storage,deliver,entra,clock=Date.now}){
       if(!name||name.length>150)return send(400,{error:'Enter your full name.'});
       await put(k,rec,rev);
       await register(storage,id,name);
-      return send(200,{message:'Account created. Sign in to set up your authenticator.'});
+      return send(200,{message:'Account created. Sign in to create or join a workspace.'});
      }
      await put(k,rec,rev);return send(200,{message:'Password saved. Sign in with the new password.'});
     }

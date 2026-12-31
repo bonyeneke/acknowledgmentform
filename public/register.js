@@ -10,7 +10,7 @@ async function submit(finish){
   if(!res.ok)throw Error(res.status===401?'Check the code and email address. Existing users can sign in instead.':result.error);
   if(finish){
    form.reset();form.hidden=true;$('result').textContent=result.message;
-   document.querySelector('nav a').textContent='Sign in and set up MFA';
+   document.querySelector('nav a').textContent='Sign in';
   }else{
    $('finish').hidden=$('again').hidden=false;
    form.elements.code.required=form.elements.password.required=true;

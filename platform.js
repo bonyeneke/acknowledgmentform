@@ -115,7 +115,7 @@ export async function update({state,revision,storage,security,identity:id,access
  const grant=o&&access.memberships[o.id];
  const controls=org=>state.controls['o'+org.id]??={};
  const requirePlatform=()=>check(platform,'Platform owner only.');
- const requirePersonal=()=>check(independent(id)&&id.mfa&&id.email,'Use a verified personal account.');
+ const requirePersonal=()=>check(independent(id)&&id.email,'Use a verified personal account.');
  if(['domainStart','domainVerify','domainRelease','domainRemove','domainMode','domainRule'].includes(action)){
   event=await manageDomain({state,o,input,platform,isOwner:owner(grant),security,id,lookup});
  }else if(action==='domainSend'){

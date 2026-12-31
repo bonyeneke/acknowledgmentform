@@ -217,7 +217,7 @@ function securityPanel(){
   s.reasons.length?'Required by '+s.reasons.join(' · '):'No mandatory policy for this account.');
  line(me,s.personal?'Personal MFA enabled':'Personal MFA optional','This preference follows your account across workspaces. Turning it off never overrides a mandatory policy.').append(
   link(s.personal?'Turn off personal MFA':'Enable personal MFA','/signin.html?factor=1&personal='+(s.personal?'off':'on')));
- me.append(el('small','All local passwords require an authenticator. The strictest policy across your memberships applies at sign-in.'));
+ me.append(el('small','The same MFA rules apply to all sign-in methods. The strictest policy across your memberships applies at sign-in.'));
  for(const w of s.workspaces){
   const box=panel(content,w.name);
   line(box,'Organization Owner',w.current);
@@ -237,9 +237,9 @@ function securityPanel(){
 function policyPanel(box,w){
  const p=w.policy;
  const d=detail(box,'MFA policy · '+({privileged:'Privileged users',all:'Everyone',selected:'Selected roles and people'})[p.mode]);
- d.append(el('p','Owners, administrators, everyone with elevated permissions and delegated auditors always require MFA. Local passwords also require MFA. Add requirements for other sign-in methods below.'));
+ d.append(el('p','Owners, administrators, everyone with elevated permissions and delegated auditors always require MFA. Choose which additional staff must use MFA, including those who sign in with passwords.'));
  const f=el('form','','securityForm');
- const mode=field('Require MFA for','mode',[['privileged','Mandatory accounts only'],['all','Everyone'],['selected','Mandatory accounts plus selected roles or people']],p.mode);
+ const mode=field('Require MFA for','mode',[['privileged','Privileged users only'],['all','Everyone'],['selected','Mandatory accounts plus selected roles or people']],p.mode);
  const selected=el('div','','selectionGrid');
  for(const [title,key,options] of [['Roles','roles',Object.entries(w.roles)],['Staff','people',w.people.map(x=>[x.id,x.name+' · '+(x.email||x.id)])]]){
   const block=el('fieldset');block.append(el('legend',title));
