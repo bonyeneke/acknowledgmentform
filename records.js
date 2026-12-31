@@ -217,6 +217,9 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
       const sameTenant = incoming.entraSettings?.tenantId?.toLowerCase() === previous.entraSettings?.tenantId?.toLowerCase();
       requireValue(sameTenant, 'Only the owner can change an organization’s tenant.');
     }
+    if(!previous)incoming.autoInviteDefault=true;
+    else if(previous.autoInviteDefault)incoming.autoInviteDefault=true;
+    else delete incoming.autoInviteDefault;
     const oldStaff = new Map((previous?.staff || []).map((person) => [person.id, person]));
     const oldDocs = new Map((previous?.docs || []).map((document) => [document.id, document]));
     const oldAssignments = new Map((previous?.assignments || []).map((item) => [item.staff + '/' + item.doc, item]));
@@ -231,6 +234,9 @@ export function mergeAdminChanges(existing, proposed, access, ownerIdentity) {
     }
     for (const person of incoming.staff) {
       const old = oldStaff.get(person.id);
+      delete person.initialInvite;
+      if(old?.initialInvite!==undefined && old.email===person.email && method(old)===method(person) &&
+         (local(person)||sameIdentity(old.entra,person.entra)))person.initialInvite=old.initialInvite;
       if(local(person)){
         const unchanged=old?.localId&&old.email===person.email&&method(old)===method(person);
         person.localId=unchanged?old.localId:randomUUID();

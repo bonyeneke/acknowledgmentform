@@ -177,4 +177,18 @@ test('migration, scoped reads, permissions, and response history', async (t) => 
   assert.ok(actual.docs.some(d=>d.id==='policy2'));
   assert.notEqual(actual.staff[0].name,'Unauthorized edit');
   assert.equal((await toggle('viewer','staff',false)).status,403);
+  const add=await session('owner'),addedOrg=add.organizations.find(o=>o.id==='one');
+  addedOrg.signInMethods=['entra','otp'];
+  addedOrg.staff.push(...['invite','draft'].map(id=>({id,name:id,email:id+'@example.org',signIn:'otp',roles:['staff']})));
+  const invite={org:'one',id:'invite'};
+  const saved=await request('owner','/admin/organizations','PUT',{...add,invite});
+  assert.equal(saved.status,200,await saved.text());
+  const current=await session('owner');
+  const rows=current.organizations.find(o=>o.id==='one').staff;
+  assert.equal(rows.find(p=>p.id==='draft').entraVerified,false);
+  assert.equal(rows.find(p=>p.id==='invite').entraVerified,true);
+  assert.equal((await request('owner','/admin/organizations','PUT',{...current,invite})).status,400);
+  const book=await (await request('owner','/organizations/one/activation')).json();
+  assert.ok(book.rows.invite.queued);
+  assert.ok(!book.rows.draft.queued);
 });

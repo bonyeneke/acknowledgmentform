@@ -64,3 +64,20 @@ test('Missing manager does not prevent officer escalation',async t=>{
  await f.manage({settings:{...defaults,remind:false}});await f.manage({ids:['a']});await f.run();
  f.now+=7*day;await f.run();assert.deepEqual(f.messages[1].to,['c@example.org']);
 });
+test('New organisation defaults, opt-out, explicit invitation and restart',async t=>{
+ const f=await fixture(t);
+ f.o.autoInviteDefault=true;
+ f.o.staff[0].initialInvite=false;
+ await f.save();
+ assert.equal((await f.manage()).settings.auto,true);
+ await f.run();
+ assert.equal(f.messages.length,3);
+ await f.manage({settings:{...defaults,auto:false}});
+ f.o.staff.push(...['x','y'].map(id=>({...f.o.staff[1],id,email:id+'@example.org',entra:{tenantId:'tenant',objectId:id},initialInvite:id==='x'?true:undefined})));
+ await f.save();
+ await f.make().run('one');
+ await f.run();
+ assert.equal(f.messages.length,4);
+ assert.deepEqual(f.messages.at(-1).to,['x@example.org']);
+ assert.equal((await f.manage()).settings.auto,false);
+});

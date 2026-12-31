@@ -13,10 +13,10 @@ function entry(b,p){
  return b.rows[k];
 }
 export function invitations({storage,origin,deliver,clock=Date.now}){
- async function change(id,fn){
-  const key='activation/'+id;
+ async function change(o,fn){
+  const key='activation/'+o.id;
   for(let attempt=0;;attempt++){
-   const old=await storage.read(key), b=old?JSON.parse(old.bytes):{rows:{},settings:{...defaults}};
+   const old=await storage.read(key), b=old?JSON.parse(old.bytes):{rows:{},settings:{...defaults,auto:o.autoInviteDefault===true}};
    const before=JSON.stringify(b),result=fn(b),after=JSON.stringify(b);
    if(before===after)return result;
    try{await storage.write(key,Buffer.from(after),old?.revision??null);return result}
@@ -26,12 +26,12 @@ export function invitations({storage,origin,deliver,clock=Date.now}){
  function sync(b,o){
   for(const p of o.staff){
    const r=entry(b,p),ok=!!valid(p,o);
-   if(b.settings.auto&&ok&&!r.enabled&&!r.sent&&!r.failed)queue(r,clock());
+   if((p.initialInvite??b.settings.auto)&&ok&&!r.enabled&&!r.sent&&!r.failed)queue(r,clock());
    if(!ok){delete r.queued;delete r.links}
    r.enabled=ok;
   }
  }
- const login=(o,p,at,provider,mfa)=>change(o.id,b=>{
+ const login=(o,p,at,provider,mfa)=>change(o,b=>{
   const r=entry(b,p);
   if(!r.history?.some(h=>h.at===at))r.history=[{at,provider,mfa},...(r.history||[])].slice(0,100);
   recordLogin(r,at);
@@ -39,7 +39,7 @@ export function invitations({storage,origin,deliver,clock=Date.now}){
  async function manage(o,grant,input,owner){
   const admin=['owner','admin'].includes(grant.role),directory=grant.grants.includes('directory');
   const people=o.staff.filter(p=>admin||!directory||ordinary(p)&&identity(p)!==identity({entra:owner}));
-  return change(o.id,b=>{
+  return change(o,b=>{
    sync(b,o);
    let count=0;
    if(input){
@@ -62,7 +62,7 @@ export function invitations({storage,origin,deliver,clock=Date.now}){
   });
  }
  async function open(o,token){
-  return change(o.id,b=>{
+  return change(o,b=>{
    for(const p of o.staff){
     const r=b.rows['u'+p.id],now=clock();
     if(valid(p,o)&&r?.identity===identity(p)&&r.links?.some(l=>l.hash===digest(token)&&l.until>now)){
@@ -76,7 +76,7 @@ export function invitations({storage,origin,deliver,clock=Date.now}){
   if(!deliver)return;
   for(let i=0;i<60;i++){
    const o=await current(id);if(!o)return;
-   const task=await change(id,b=>{
+   const task=await change(o,b=>{
     sync(b,o);
     const now=clock();
     b.times=(b.times||[]).filter(t=>now-t<60000);
@@ -106,13 +106,13 @@ export function invitations({storage,origin,deliver,clock=Date.now}){
     const latest=await current(id),person=latest?.staff.find(x=>x.id===p.id),recipient=latest?.staff.find(x=>x.id===target.id);
     if(!valid(person,latest)||!valid(recipient,latest)||identity(person)!==identity(p)||recipient.email!==target.email||
      identity(recipient)!==identity(target)||alert&&person[job]!==recipient.id||job==='officer'&&!recipient.roles?.includes('compliance'))continue;
-    if(!await change(id,b=>{const r=b.rows['u'+p.id];return r&&!r.first&&r.lease===task.lease}))continue;
+    if(!await change(o,b=>{const r=b.rows['u'+p.id];return r&&!r.first&&r.lease===task.lease}))continue;
     await deliver({to:[target.email],subject:alert?'Outstanding staff activation':job==='Invitation'?'Welcome to Staff Acknowledgments':'Reminder to activate your account',
      text:alert?p.name+' has not signed in to Staff Acknowledgments for '+o.name+'. Please follow up.':
      'Hello '+p.name+',\n\nUse '+methods[method(p)]+' for '+o.name+' (organisation code '+o.id+')'+(method(p)==='password'?'. For first access, choose Set or reset password':'')+'. Sign in'+' within '+expiry+' days.\n'+origin+'/activate/'+id+'/'+token+'\n\nOpening this link is recorded. Activation requires a successful sign-in.'});
     ok=true;
    }catch{}finally{
-    await change(id,b=>{
+    await change(o,b=>{
      const r=b.rows['u'+p.id];if(r?.lease!==task.lease)return;
      delete r.lease;
      if(r.first)return;

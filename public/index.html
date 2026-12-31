@@ -262,8 +262,11 @@
     <label>Work email<input id="editStaffEmail" type="email" maxlength="254" required></label>
     <label>Sign-in method<select id="staffMethod"></select></label><small id="methodInfo"></small>
     <label id="entraObject">Microsoft Entra object ID (optional)<input id="linkObject" maxlength="36" spellcheck="false"></label>
-    <small id="entraHelp">Use the directory configured for this organization. A new link requires separate sign-in approval.</small>
-    <p id="editStaffError" role="status"></p><button class="primary" type="submit">Save staff member</button>
+    <small id="entraHelp">Use the directory configured for this organization. Verify the account before enabling sign-in.</small>
+    <p id="editStaffError" role="status"></p><div class="actions">
+      <button id="staffSave" type="submit">Save staff member</button>
+      <button id="staffInvite" class="primary" type="submit" hidden>Save and send invitation</button>
+    </div>
   </form>
 </dialog>
 <dialog id="importDialog"><form id="importForm"><div class="section-head"><h2>Import staff</h2><button type="button" data-close="importDialog">Close</button></div><p id="importOrganization"></p><label>Sign-in method for new staff<select id="importMethod"></select></label><small>Review staff details and enable access after import.</small><p>Use a CSV or the first worksheet of an Excel (.xlsx) file with <strong>Name</strong> and <strong>Email</strong> in the header row. Staff already in this organization are skipped by email. New staff receive its published documents.</p><p><a href="staff-import-template.csv" download>Download CSV template</a></p><label>Staff file<input name="staffFile" type="file" accept=".csv,.xlsx" required></label><button class="primary" type="submit">Import staff</button><p id="importStatus" role="status"></p></form></dialog>

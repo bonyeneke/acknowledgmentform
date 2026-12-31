@@ -174,6 +174,20 @@ export function createApplication({storage, mail, identify, authRoute, ownerIden
         if (input.revision !== revision) throw new Conflict('Records changed since this page loaded. Reload before saving.');
         protect(state,input.organizations,access);
         const organizations = mergeAdminChanges(state.organizations, input.organizations, access, ownerIdentity);
+        if(input.invite){
+          const {org,id}=input.invite;
+          const before=state.organizations.find(o=>o.id===org);
+          const o=organizations.find(x=>x.id===org);
+          const p=o?.staff.find(x=>x.id===id);
+          const grant=access.memberships[org];
+          if(!before||!p||before.staff.some(x=>x.id===id)||!grant?.grants.includes('directory')||
+             (!['admin','owner'].includes(grant.role)&&!ordinary(p))||control(state,org).departed?.['u'+id])
+            throw new BadRequest('Only new staff can be invited when saving.');
+          p.entraVerified=true;
+          if(!mail?.activation||!enabled(p,o)||!/^([^\s@,;<>]+)@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(p.email||''))
+            throw new BadRequest('Check email service, work address and sign-in settings before inviting.');
+          p.initialInvite=true;
+        }
         protectOwners(state,organizations);
         checkNames(state,organizations);
         guardMemberships(state,organizations);

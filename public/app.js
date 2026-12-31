@@ -119,14 +119,14 @@ function node(tag, value, className) {
   return element;
 }
 
-function save(message) {
+function save(message, invite) {
   const changes = structuredClone(organizations.filter(item => item.id===data.id&&(!session.owner||membership().role==='admin'||grants().includes('publish')||grants().includes('directory'))||session.owner&&(!session.memberships[item.id]||session.memberships[item.id].role==='owner')));
   $('notice').textContent = 'Saving…';
   render();
   saveQueue = saveQueue.then(async () => {
     if (saveFailed) return;
     try {
-      const result = await (await api('/admin/organizations', {method: 'PUT', body: JSON.stringify({revision: session.revision, organizations: changes})})).json();
+      const result = await (await api('/admin/organizations', {method: 'PUT', body: JSON.stringify({revision: session.revision, organizations: changes,invite})})).json();
       session.revision = result.revision;
       if(session.owner) {
         const fresh=await (await api('/session')).json();
@@ -1065,6 +1065,8 @@ $('notificationSettingsForm').onsubmit = (event) => {
 $('addStaff').onclick=()=>openStaffEditor({id:crypto.randomUUID(),name:''});
 function openStaffEditor(person) {
   configureStaff(person);
+  $('staffSave').textContent=person.name?'Save staff member':'Save without invitation';
+  $('staffInvite').hidden=!!person.name;
   const options=loginPolicy(data);
   const original=loginMethod(person);
   $('staffMethod').replaceChildren(...options.map(m=>new Option(loginNames[m],m)));
@@ -1103,6 +1105,13 @@ $('editStaffForm').onsubmit = (event) => {
   if(objectId && (!organization.entraSettings?.tenantId || !isDirectoryId(objectId) || organization.staff.some(p=>p!==person && p.entra?.objectId?.toLowerCase()===objectId))){
     $('editStaffError').textContent='Use a unique object ID from the configured tenant.';return;
   }
+  const invite=event.submitter===$('staffInvite')&&!organization.staff.includes(person);
+  if(invite){
+    if(chosen==='entra'&&!objectId){
+      $('editStaffError').textContent='Enter the verified Microsoft Entra object ID or save without invitation.';return;
+    }
+    if(!confirm('Enable '+loginNames[chosen]+' and invite '+email+'?'+(objectId?'\nVerify tenant '+organization.entraSettings.tenantId+' and object '+objectId:'')+'\nConfirm you have verified this account.'))return;
+  }
   if((person.entra?.objectId?.toLowerCase()||'')!==objectId){
     person.entraVerified=false;
     if(objectId) person.entra={tenantId:organization.entraSettings.tenantId,objectId};
@@ -1120,7 +1129,10 @@ $('editStaffForm').onsubmit = (event) => {
   }
   activeDocuments(organization).filter(d=>d.department&&matches(person,d)).forEach(d=>assign(person,d,organization));
   $('editStaffDialog').close();
-  save('Saved staff details for ' + name + '.');
+  if(invite){
+    person.entraVerified=true;
+    save('Saved '+name+'. Invitation scheduled. Check Invitations for delivery status.',{org:organization.id,id:person.id});
+  }else save('Saved staff details for ' + name + '.');
 };
 
 function renderDocuments() {

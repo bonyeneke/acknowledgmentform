@@ -91,14 +91,14 @@ function addMember(state,o,r,creator){
  }
  check(!o.staff.some(p=>norm(p.email)===r.email),'Email already on roster. Use the existing invitation or ask an administrator.');
  check(!Object.values(c.links||{}).includes(r.actor),'Already a member.');
- const p={id:randomUUID(),name:r.name,email:r.email,roles:[creator?'admin':'staff'],signIn:'password',localId:randomUUID(),entraVerified:true};
+ const p={id:randomUUID(),name:r.name,email:r.email,initialInvite:false,roles:[creator?'admin':'staff'],signIn:'password',localId:randomUUID(),entraVerified:true};
  o.staff.push(p);(c.links??={})['u'+p.id]=r.actor;
  if(creator)c.successor=p.id;
  checkSeats(state,o);
 }
 function create(state,r){
  check(!state.organizations.some(o=>norm(o.name)===norm(r.label)),'Organization name already in use.');
- const o={id:randomUUID(),name:r.label,signInMethods:['password','otp'],initialStaffCount:0,staff:[],docs:[],assignments:[],log:[]};
+ const o={autoInviteDefault:true,id:randomUUID(),name:r.label,signInMethods:['password','otp'],initialStaffCount:0,staff:[],docs:[],assignments:[],log:[]};
  state.controls['o'+o.id]={plan:{name:'Trial',limit:trialDefaults(state).seats,end:at()+trialDefaults(state).days*day}};
  state.organizations.push(o);r.org=o.id;
  addMember(state,o,r,true);
